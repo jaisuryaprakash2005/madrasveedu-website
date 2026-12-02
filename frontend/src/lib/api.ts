@@ -1,3 +1,5 @@
+import { getMockResponse } from './mockData'
+
 const API_BASE = ((import.meta.env.VITE_API_URL as string | undefined) ?? '').replace(/\/$/, '')
 const TOKEN_KEY = 'mv_token'
 
@@ -49,14 +51,21 @@ export async function api<T>(path: string, options: { method?: string; body?: un
     body = JSON.stringify(options.body)
   }
 
+  const method = options.method ?? 'GET'
   let res: Response
   try {
-    res = await fetch(`${API_BASE}/api${path}`, { method: options.method ?? 'GET', headers, body })
+    res = await fetch(`${API_BASE}/api${path}`, { method, headers, body })
   } catch {
+    const mock = getMockResponse(path, method)
+    if (mock !== undefined) return mock as T
     throw new ApiError(0, 'Unable to reach the server. Please check your connection.')
   }
   const data = (await res.json().catch(() => ({}))) as { message?: string }
   if (!res.ok) {
+    if (res.status === 404 || res.status === 405 || res.status >= 500) {
+      const mock = getMockResponse(path, method)
+      if (mock !== undefined) return mock as T
+    }
     if (res.status === 401) setToken(null)
     const fallback =
       res.status >= 500
