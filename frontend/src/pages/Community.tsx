@@ -628,11 +628,6 @@ function CommunityLoginGate() {
 
   return (
     <div className="comm-auth-shell">
-      <div className="comm-auth-topbar">
-        <Link to="/" className="comm-topbar-home">
-          <ArrowLeft size={15} /> Back to MadrasVeedu
-        </Link>
-      </div>
       <div className="comm-auth-card">
         <img src={logo} alt="MadrasVeedu" className="comm-auth-logo" />
         <span className="comm-auth-pill">Community</span>

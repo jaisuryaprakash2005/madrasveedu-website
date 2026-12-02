@@ -1,3 +1,4 @@
+const API_BASE = ((import.meta.env.VITE_API_URL as string | undefined) ?? '').replace(/\/$/, '')
 const TOKEN_KEY = 'mv_token'
 
 export function getToken(): string | null {
@@ -50,7 +51,7 @@ export async function api<T>(path: string, options: { method?: string; body?: un
 
   let res: Response
   try {
-    res = await fetch(`/api${path}`, { method: options.method ?? 'GET', headers, body })
+    res = await fetch(`${API_BASE}/api${path}`, { method: options.method ?? 'GET', headers, body })
   } catch {
     throw new ApiError(0, 'Unable to reach the server. Please check your connection.')
   }
@@ -60,11 +61,14 @@ export async function api<T>(path: string, options: { method?: string; body?: un
     const fallback =
       res.status >= 500
         ? 'Backend server is unavailable. Please make sure MV-Website backend is running.'
-        : 'Something went wrong'
+        : res.status === 404 || res.status === 405
+        ? 'Backend API is not connected (404). Make sure MV-Website backend is running or VITE_API_URL is set.'
+        : `Request failed (${res.status})`
     throw new ApiError(res.status, data.message ?? fallback)
   }
   return data as T
 }
 
 /** Uploaded images are stored as "/uploads/…" paths served by the backend. */
-export const imageUrl = (path: string) => path
+export const imageUrl = (path: string) =>
+  !path || path.startsWith('http') || path.startsWith('data:') ? path : `${API_BASE}${path}`

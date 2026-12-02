@@ -1,6 +1,26 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { api, getToken, setToken } from './api'
+import { ApiError, api, getToken, setToken } from './api'
 import type { User } from './types'
+
+const FB_USER_KEY = 'mv_fb_user'
+
+function readLocalFbUser(): User | null {
+  try {
+    const raw = localStorage.getItem(FB_USER_KEY)
+    return raw ? (JSON.parse(raw) as User) : null
+  } catch {
+    return null
+  }
+}
+
+function writeLocalFbUser(u: User | null) {
+  try {
+    if (u) localStorage.setItem(FB_USER_KEY, JSON.stringify(u))
+    else localStorage.removeItem(FB_USER_KEY)
+  } catch {
+    // ignore storage errors
+  }
+}
 
 interface AuthState {
   user: User | null
@@ -35,7 +55,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loginModalOpen, setLoginModalOpen] = useState(false)
 
   useEffect(() => {
-    if (!getToken()) return
+    const tok = getToken()
+    if (!tok) return
+    if (tok === 'firebase-local') {
+      const localUser = readLocalFbUser()
+      if (localUser) setUser(localUser)
+      else setToken(null)
+      setLoading(false)
+      return
+    }
     api<{ user: User }>('/auth/me')
       .then((r) => setUser(r.user))
       .catch(() => setToken(null))
@@ -86,13 +114,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const firebaseGoogleLogin = useCallback(
     async (firebaseToken: string, extra?: { email?: string; name?: string; avatarUrl?: string }) => {
-      const r = await api<{ token: string; user: User }>('/auth/firebase-google-login', {
-        method: 'POST',
-        body: { firebaseToken, ...extra },
-      })
-      setToken(r.token)
-      setUser(r.user)
-      setLoginModalOpen(false)
+      try {
+        const r = await api<{ token: string; user: User }>('/auth/firebase-google-login', {
+          method: 'POST',
+          body: { firebaseToken, ...extra },
+        })
+        writeLocalFbUser(null)
+        setToken(r.token)
+        setUser(r.user)
+        setLoginModalOpen(false)
+      } catch (err) {
+        // When hosted statically (e.g. GitHub Pages without a backend), keep the Firebase session locally.
+        if (err instanceof ApiError && (err.status === 404 || err.status === 405 || err.status === 0)) {
+          const fallbackUser: User = {
+            id: 1,
+            name: extra?.name?.trim() || extra?.email?.split('@')[0] || 'Member',
+            email: extra?.email?.trim() || '',
+            phone: '',
+            role: 'user',
+            avatarUrl: extra?.avatarUrl || '',
+            city: 'Chennai',
+            communityOnboarded: false,
+            createdAt: new Date().toISOString(),
+          }
+          writeLocalFbUser(fallbackUser)
+          setToken('firebase-local')
+          setUser(fallbackUser)
+          setLoginModalOpen(false)
+          return
+        }
+        throw err
+      }
     },
     [],
   )
@@ -107,6 +159,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       avatarUrl?: string
       communityOnboarded?: boolean
     }) => {
+      if (getToken() === 'firebase-local') {
+        setUser((prev) => {
+          if (!prev) return prev
+          const updated: User = { ...prev, ...input }
+          writeLocalFbUser(updated)
+          return updated
+        })
+        return
+      }
       const r = await api<{ user: User }>('/auth/profile', {
         method: 'PATCH',
         body: input,
@@ -134,6 +195,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const logout = useCallback(() => {
+    writeLocalFbUser(null)
     setToken(null)
     setUser(null)
   }, [])
