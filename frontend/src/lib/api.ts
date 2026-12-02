@@ -1,6 +1,7 @@
 import { getMockResponse } from './mockData'
 
 const API_BASE = ((import.meta.env.VITE_API_URL as string | undefined) ?? '').replace(/\/$/, '')
+const IS_STATIC_DEMO = !API_BASE && typeof window !== 'undefined' && window.location.hostname.endsWith('github.io')
 const TOKEN_KEY = 'mv_token'
 
 export function getToken(): string | null {
@@ -52,6 +53,13 @@ export async function api<T>(path: string, options: { method?: string; body?: un
   }
 
   const method = options.method ?? 'GET'
+  if (IS_STATIC_DEMO) {
+    const mock = getMockResponse(path, method, options.body)
+    if (mock !== undefined) return mock as T
+    if (path.startsWith('/auth/')) {
+      throw new ApiError(404, 'Demo mode — no backend connected')
+    }
+  }
   let res: Response
   try {
     res = await fetch(`${API_BASE}/api${path}`, { method, headers, body })
