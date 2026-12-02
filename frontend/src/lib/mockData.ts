@@ -299,10 +299,49 @@ const MOCK_COMMENTS = [
   },
 ]
 
-export function getMockResponse(path: string, method = 'GET'): unknown | undefined {
-  if (method !== 'GET') return undefined
+export function getMockResponse(path: string, method = 'GET', body?: unknown): unknown | undefined {
   const [rawPath, rawQuery = ''] = path.split('?')
   const qs = new URLSearchParams(rawQuery)
+
+  if (method !== 'GET') {
+    if (/^\/community\/posts\/\d+\/like$/.test(rawPath)) {
+      return { liked: method === 'POST' }
+    }
+    if (/^\/community\/posts\/\d+\/save$/.test(rawPath)) {
+      return { saved: method === 'POST' }
+    }
+    const enqPostMatch = /^\/community\/posts\/(\d+)\/enquiries$/.exec(rawPath)
+    if (enqPostMatch && method === 'POST') {
+      const msg = typeof (body as { message?: string })?.message === 'string' ? (body as { message: string }).message : ''
+      const pid = (body as { parentId?: number })?.parentId ?? null
+      return {
+        item: {
+          id: Date.now(),
+          postId: Number(enqPostMatch[1]),
+          userId: 1,
+          parentId: pid,
+          authorName: 'You',
+          authorUsername: 'member',
+          authorAvatar: '',
+          message: msg,
+          createdAt: new Date().toISOString(),
+        },
+      }
+    }
+    if (/^\/community\/creators\/\d+\/callback$/.test(rawPath)) {
+      return { message: 'Callback request recorded (demo mode).' }
+    }
+    if (/^\/properties\/\d+\/enquiries$/.test(rawPath)) {
+      return { message: 'Enquiry sent (demo mode).' }
+    }
+    if (/^\/shortlist\/\d+$/.test(rawPath)) {
+      return { shortlisted: method === 'POST' }
+    }
+    if (rawPath === '/notifications/read-all') {
+      return { ok: true }
+    }
+    return undefined
+  }
 
   if (rawPath === '/meta/stats') {
     return {
