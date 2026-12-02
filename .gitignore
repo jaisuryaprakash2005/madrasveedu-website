@@ -1,0 +1,11 @@
+# Environment files (keep .env.example)
+.env
+**/.env
+.env.local
+**/.env.local
+.env.*.local
+
+# Dependencies & build outputs
+node_modules/
+dist/
+.DS_Store
