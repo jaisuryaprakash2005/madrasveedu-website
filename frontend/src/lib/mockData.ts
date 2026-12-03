@@ -365,6 +365,40 @@ export function getMockResponse(path: string, method = 'GET', body?: unknown): u
   }
 
   if (rawPath === '/meta/builders') return { items: MOCK_BUILDERS }
+  if (rawPath === '/meta/youtube-links') {
+    return {
+      items: [
+        {
+          id: 1,
+          title: 'ECR Beachfront Luxury Villa Tour — Neelankarai',
+          youtubeUrl: 'https://www.youtube.com/watch?v=ysz5S6PUM-U',
+          description: 'Full walkthrough of a 4 BHK contemporary coastal villa with private lawn & pool.',
+          category: 'Virtual Tours',
+        },
+        {
+          id: 2,
+          title: 'Anna Nagar & Adyar Apartment Market Guide 2026',
+          youtubeUrl: 'https://www.youtube.com/watch?v=jNQXAC9IVRw',
+          description: 'Comparing carpet area, UDS share, and metro connectivity in prime Chennai neighborhoods.',
+          category: 'Market Intelligence',
+        },
+        {
+          id: 3,
+          title: 'OMR IT Corridor Plots & Gated Communities',
+          youtubeUrl: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ',
+          description: 'How to verify CMDA & TNRERA approvals before buying residential plots on OMR.',
+          category: 'Buyer Guide',
+        },
+        {
+          id: 4,
+          title: 'Zero-Brokerage Owner Homes in Velachery',
+          youtubeUrl: 'https://www.youtube.com/watch?v=ScMzIvxBSi4',
+          description: 'Inside ready-to-move 3 BHK duplex homes near Phoenix MarketCity.',
+          category: 'Locality Tours',
+        },
+      ],
+    }
+  }
   if (rawPath === '/meta/content/top_banners' || rawPath === '/meta/content/youtube') return { items: [] }
   if (rawPath === '/meta/content/ads') {
     return {
