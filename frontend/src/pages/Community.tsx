@@ -1,14 +1,11 @@
-import { GoogleAuthProvider, getRedirectResult, signInWithPopup, signInWithRedirect } from 'firebase/auth'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import communityCtaImg from '../assets/community-cta.jpg'
 import logo from '../assets/logo.png'
 import { ApiError, api } from '../lib/api'
 import { useAuth } from '../lib/auth'
-import { firebaseAuth } from '../lib/firebase'
 import NotificationBell from '../components/NotificationBell'
 import {
-  ArrowLeft,
   Bookmark,
   Building2,
   Camera,
@@ -537,374 +534,6 @@ function CommunityExploreView({
           <button disabled={page >= pages} onClick={() => setPage(p => p + 1)} className="btn btn-ghost btn-sm">Next →</button>
         </div>
       )}
-    </div>
-  )
-}
-
-/* ── Google / Gmail helper ───────────────────────────────── */
-async function signInWithGooglePopup() {
-  const provider = new GoogleAuthProvider()
-  provider.setCustomParameters({ prompt: 'select_account' })
-  const cred = await signInWithPopup(firebaseAuth, provider)
-  const token = await cred.user.getIdToken()
-  return {
-    token,
-    email: cred.user.email || '',
-    name: cred.user.displayName || '',
-    avatarUrl: cred.user.photoURL || '',
-  }
-}
-
-/* ── 1. Community Login Gate (when user is not logged in) ─── */
-function CommunityLoginGate() {
-  const { openLoginModal, firebaseGoogleLogin } = useAuth()
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    let active = true
-    getRedirectResult(firebaseAuth)
-      .then(async (cred) => {
-        if (!cred || !active) return
-        setBusy(true)
-        const token = await cred.user.getIdToken()
-        await firebaseGoogleLogin(token, {
-          email: cred.user.email || '',
-          name: cred.user.displayName || '',
-          avatarUrl: cred.user.photoURL || '',
-        })
-      })
-      .catch((err) => {
-        if (!active) return
-        const msg = err instanceof Error ? err.message : 'Google sign-in failed'
-        if (!msg.includes('popup-closed-by-user')) {
-          setError(`Google sign-in error: ${msg}`)
-        }
-      })
-      .finally(() => {
-        if (active) setBusy(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [firebaseGoogleLogin])
-
-  const handleGoogleLogin = async () => {
-    setBusy(true)
-    setError('')
-    try {
-      const g = await signInWithPopup(firebaseAuth, (() => {
-        const p = new GoogleAuthProvider()
-        p.setCustomParameters({ prompt: 'select_account' })
-        return p
-      })())
-      const token = await g.user.getIdToken()
-      await firebaseGoogleLogin(token, {
-        email: g.user.email || '',
-        name: g.user.displayName || '',
-        avatarUrl: g.user.photoURL || '',
-      })
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google sign-in failed'
-      if (msg.includes('popup-blocked') || msg.includes('operation-not-supported-in-this-environment')) {
-        const provider = new GoogleAuthProvider()
-        provider.setCustomParameters({ prompt: 'select_account' })
-        await signInWithRedirect(firebaseAuth, provider)
-        return
-      }
-      if (msg.includes('popup-closed-by-user')) {
-        setError('')
-      } else if (msg.includes('unauthorized-domain')) {
-        setError(`Domain "${window.location.hostname}" is not authorized in Firebase Console (Authentication → Settings → Authorized domains).`)
-      } else if (msg.includes('operation-not-allowed')) {
-        setError('Google Sign-In is not enabled in Firebase Console (Authentication → Sign-in method → Enable Google).')
-      } else {
-        setError(`Google sign-in error: ${msg}`)
-      }
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <div className="comm-auth-shell">
-      <div className="comm-auth-card">
-        <img src={logo} alt="MadrasVeedu" className="comm-auth-logo" />
-        <span className="comm-auth-pill">Community</span>
-        <h1 className="comm-auth-title">Join MadrasVeedu Community</h1>
-        <p className="comm-auth-sub">
-          Sign in first to create your community profile, explore verified property stories, and connect with real owners.
-        </p>
-
-        <div className="comm-auth-actions">
-          <button type="button" className="comm-google-btn" onClick={handleGoogleLogin} disabled={busy}>
-            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-              <path fill="#EA4335" d="M12 10.2v3.9h5.4c-.2 1.3-1.5 3.9-5.4 3.9-3.2 0-5.9-2.7-5.9-6s2.7-6 5.9-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.4 14.6 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.9 9.1-9.3 0-.6-.1-1.1-.2-1.6H12z" />
-            </svg>
-            <span>{busy ? 'Connecting…' : 'Continue with Gmail / Google'}</span>
-          </button>
-
-          <div className="comm-auth-divider"><span>or</span></div>
-
-          <button type="button" className="btn btn-primary comm-auth-primary-btn" onClick={openLoginModal} disabled={busy}>
-            Sign in with Mobile / Website Account
-          </button>
-        </div>
-
-        {error && <div className="alert alert-error" style={{ marginTop: '14px', textAlign: 'left' }}>{error}</div>}
-      </div>
-    </div>
-  )
-}
-
-/* ── 2. Instagram-style Community Profile Setup (with Gmail) ─ */
-function CommunityProfileSetup() {
-  const { user, updateProfile, uploadAvatar, logout } = useAuth()
-  const fileRef = useRef<HTMLInputElement>(null)
-
-  const suggestedUsername = (user?.username || (user?.email ? user.email.split('@')[0] : user?.name) || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9._]/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .slice(0, 24)
-
-  const [name, setName] = useState(user?.name || '')
-  const [username, setUsername] = useState(suggestedUsername)
-  const [email, setEmail] = useState(user?.email || '')
-  const [city, setCity] = useState(user?.city || 'Chennai')
-  const [bio, setBio] = useState(user?.bio || '')
-  const [avatarUrl, setAvatarUrl] = useState(user?.avatarUrl || '')
-  const [uploadingAvatar, setUploadingAvatar] = useState(false)
-  const [gmailBusy, setGmailBusy] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [gmailNote, setGmailNote] = useState('')
-  const [uidStatus, setUidStatus] = useState<'idle' | 'checking' | 'available' | 'taken'>('idle')
-
-  useEffect(() => {
-    const clean = username.trim().replace(/^@+/, '').toLowerCase()
-    if (!clean || clean.length < 3) {
-      setUidStatus('idle')
-      return
-    }
-    setUidStatus('checking')
-    const timer = setTimeout(() => {
-      api<{ available: boolean }>(`/auth/check-username?username=${encodeURIComponent(clean)}`)
-        .then(r => setUidStatus(r.available ? 'available' : 'taken'))
-        .catch(() => setUidStatus('idle'))
-    }, 300)
-    return () => clearTimeout(timer)
-  }, [username])
-
-  const handleLinkGmail = async () => {
-    setGmailBusy(true)
-    setError('')
-    setGmailNote('')
-    try {
-      const g = await signInWithGooglePopup()
-      if (g.email) setEmail(g.email)
-      if (g.name && !name.trim()) setName(g.name)
-      if (g.avatarUrl && !avatarUrl) setAvatarUrl(g.avatarUrl)
-      if (!username && g.email) {
-        setUsername(g.email.split('@')[0].toLowerCase().replace(/[^a-z0-9._]/g, '_').slice(0, 24))
-      }
-      setGmailNote(g.email ? `Connected Gmail: ${g.email}` : 'Google account connected!')
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : ''
-      if (msg.includes('unauthorized-domain')) {
-        setError(`Domain "${window.location.hostname}" is not authorized in Firebase Console (Authorized domains). You can still type your Gmail below.`)
-      } else if (msg.includes('operation-not-allowed')) {
-        setError('Google Sign-In is not enabled in Firebase Console (Sign-in method → Google). You can still type your Gmail below.')
-      } else if (!msg.includes('popup-closed-by-user')) {
-        setGmailNote('You can enter your Gmail address directly below.')
-      }
-    } finally {
-      setGmailBusy(false)
-    }
-  }
-
-  const handleAvatarPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    setUploadingAvatar(true)
-    setError('')
-    try {
-      const url = await uploadAvatar(file)
-      setAvatarUrl(url)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to upload profile photo')
-    } finally {
-      setUploadingAvatar(false)
-    }
-  }
-
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault()
-    const cleanUser = username.trim().replace(/^@+/, '').toLowerCase()
-    if (!name.trim()) { setError('Please enter your full name.'); return }
-    if (!cleanUser) { setError('Please choose a community username.'); return }
-    if (!email.trim()) { setError('Please enter or connect your Gmail / email address.'); return }
-
-    setBusy(true)
-    setError('')
-    try {
-      await updateProfile({
-        name: name.trim(),
-        username: cleanUser,
-        ...(user?.email ? {} : { email: email.trim() }),
-        city: city.trim() || 'Chennai',
-        bio: bio.trim(),
-        avatarUrl,
-        communityOnboarded: true,
-      })
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not create community profile')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <div className="comm-auth-shell">
-      <div className="comm-auth-topbar">
-        <Link to="/" className="comm-topbar-home">
-          <ArrowLeft size={15} /> Back to MadrasVeedu
-        </Link>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={logout}>Sign Out</button>
-      </div>
-
-      <div className="comm-setup-card">
-        <div className="comm-setup-head">
-          <img src={logo} alt="MadrasVeedu" className="comm-auth-logo" />
-          <span className="comm-auth-pill">Instagram-Style Profile Setup</span>
-          <h1 className="comm-setup-title">Create Your Community Profile</h1>
-          <p className="comm-setup-sub">
-            Connect your Gmail and set up your handle, photo &amp; bio before entering the community.
-          </p>
-        </div>
-
-        {/* Connect Gmail button (only if user does not already have a signed-in email) */}
-        {!user?.email && (
-          <button type="button" className="comm-google-btn" onClick={handleLinkGmail} disabled={gmailBusy}>
-            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-              <path fill="#EA4335" d="M12 10.2v3.9h5.4c-.2 1.3-1.5 3.9-5.4 3.9-3.2 0-5.9-2.7-5.9-6s2.7-6 5.9-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.4 14.6 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.9 9.1-9.3 0-.6-.1-1.1-.2-1.6H12z" />
-            </svg>
-            <span>{gmailBusy ? 'Connecting Gmail…' : 'Connect with Gmail'}</span>
-          </button>
-        )}
-        {gmailNote && <p className="comm-gmail-note">{gmailNote}</p>}
-
-        <form className="comm-setup-form" onSubmit={handleSubmit}>
-          {/* Avatar picker */}
-          <div className="comm-setup-avatar-row">
-            <input
-              ref={fileRef}
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              style={{ display: 'none' }}
-              onChange={handleAvatarPick}
-            />
-            <button
-              type="button"
-              className="comm-setup-avatar-btn"
-              onClick={() => fileRef.current?.click()}
-              disabled={uploadingAvatar}
-              title="Upload profile photo"
-            >
-              {avatarUrl ? (
-                <img src={avatarUrl} alt={name || 'Avatar'} className="comm-setup-avatar-img" />
-              ) : (
-                <span className="comm-setup-avatar-initial">{(name || user?.name || 'M')[0].toUpperCase()}</span>
-              )}
-              <span className="comm-setup-avatar-cam">
-                <Camera size={14} />
-              </span>
-            </button>
-            <div className="comm-setup-avatar-meta">
-              <strong>{uploadingAvatar ? 'Uploading photo…' : 'Profile Photo'}</strong>
-              <span>Tap to upload a clear headshot or home avatar</span>
-            </div>
-          </div>
-
-          <div className="comm-setup-grid">
-            <div className="comm-setup-field">
-              <label className="comm-field-label">Unique User ID *</label>
-              <div className="comm-username-wrap">
-                <span className="comm-username-at">@</span>
-                <input
-                  type="text"
-                  className="comm-username-input"
-                  value={username}
-                  onChange={e => setUsername(e.target.value.replace(/[^a-zA-Z0-9._]/g, ''))}
-                  placeholder="your.userid"
-                  maxLength={30}
-                  minLength={3}
-                  required
-                />
-              </div>
-              {uidStatus === 'checking' && <span className="comm-uid-hint">Checking availability…</span>}
-              {uidStatus === 'available' && <span className="comm-uid-hint ok">✓ User ID available</span>}
-              {uidStatus === 'taken' && <span className="comm-uid-hint err">✕ User ID already taken</span>}
-            </div>
-
-            <div className="comm-setup-field">
-              <label className="comm-field-label">Full Name *</label>
-              <input
-                type="text"
-                className="comm-input"
-                value={name}
-                onChange={e => setName(e.target.value)}
-                placeholder="Your full name"
-                maxLength={80}
-                required
-              />
-            </div>
-
-            <div className="comm-setup-field">
-              <label className="comm-field-label">Gmail / Email Address *</label>
-              <input
-                type="email"
-                className="comm-input"
-                value={email}
-                onChange={e => { if (!user?.email) setEmail(e.target.value) }}
-                placeholder="yourname@gmail.com"
-                readOnly={!!user?.email}
-                disabled={!!user?.email}
-                required
-              />
-              {user?.email && (
-                <span className="comm-uid-hint">🔒 Locked to your signed-in Gmail</span>
-              )}
-            </div>
-
-            <div className="comm-setup-field">
-              <label className="comm-field-label">City</label>
-              <select className="comm-select" value={city} onChange={e => setCity(e.target.value)}>
-                {CITIES.map(c => <option key={c} value={c}>{c}</option>)}
-              </select>
-            </div>
-          </div>
-
-          <div className="comm-setup-field">
-            <label className="comm-field-label">Bio (About You)</label>
-            <textarea
-              className="comm-textarea"
-              rows={3}
-              maxLength={240}
-              value={bio}
-              onChange={e => setBio(e.target.value)}
-              placeholder="e.g. Property owner in OMR · Sharing Chennai home & neighbourhood tips"
-            />
-            <span className="comm-bio-count">{bio.length}/240</span>
-          </div>
-
-          {error && <div className="alert alert-error">{error}</div>}
-
-          <button type="submit" className="btn btn-primary comm-setup-submit" disabled={busy || uploadingAvatar}>
-            {busy ? 'Creating Profile…' : 'Complete Profile & Enter Community →'}
-          </button>
-        </form>
-      </div>
     </div>
   )
 }
@@ -1579,8 +1208,6 @@ function PostEnquiriesModal({
 }
 
 /* ── Main Page ──────────────────────────────────────────── */
-const REQUIRE_COMMUNITY_AUTH = false
-
 export default function Community() {
   const navigate = useNavigate()
   const { user, loading: authLoading, openLoginModal } = useAuth()
@@ -1708,20 +1335,12 @@ export default function Community() {
   }
 
   function handleTabChange(tab: 'home' | 'explore' | 'my-posts' | 'saved' | 'liked') {
-    if ((tab === 'my-posts' || tab === 'saved' || tab === 'liked') && !user) {
-      openLoginModal()
-      return
-    }
     setActiveTab(tab)
     setPage(1)
     feedRef.current?.scrollIntoView({ behavior: 'smooth' })
   }
 
   async function handleToggleLike(postId: number) {
-    if (!user) {
-      openLoginModal()
-      return
-    }
     const isCurrentlyLiked = likedIds.has(postId)
     setLikedIds(prev => {
       const next = new Set(prev)
@@ -1751,10 +1370,6 @@ export default function Community() {
   }
 
   async function handleToggleSave(postId: number) {
-    if (!user) {
-      openLoginModal()
-      return
-    }
     const isCurrentlySaved = savedIds.has(postId)
     setSavedIds(prev => {
       const next = new Set(prev)
@@ -1786,14 +1401,6 @@ export default function Community() {
 
   if (authLoading) {
     return <div className="page-loading">Loading Community…</div>
-  }
-
-  if (REQUIRE_COMMUNITY_AUTH && !user) {
-    return <CommunityLoginGate />
-  }
-
-  if (REQUIRE_COMMUNITY_AUTH && user && !user.communityOnboarded) {
-    return <CommunityProfileSetup />
   }
 
   return (
