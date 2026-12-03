@@ -473,6 +473,12 @@ export function getMockResponse(path: string, method = 'GET', body?: unknown): u
     return { items: MOCK_COMMENTS.filter((c) => c.postId === pid) }
   }
 
+  if (rawPath === '/community/posts/my' || rawPath === '/community/posts/saved' || rawPath === '/community/posts/liked') {
+    return { items: MOCK_COMMUNITY_POSTS }
+  }
+  if (rawPath === '/my/properties') {
+    return { items: MOCK_PROPERTIES.slice(0, 2) }
+  }
   if (rawPath === '/community/saved-ids' || rawPath === '/community/liked-ids') return { ids: [] }
   if (rawPath === '/notifications') return { items: [], unreadCount: 0 }
 

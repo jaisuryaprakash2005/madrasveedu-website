@@ -1579,6 +1579,8 @@ function PostEnquiriesModal({
 }
 
 /* ── Main Page ──────────────────────────────────────────── */
+const REQUIRE_COMMUNITY_AUTH = false
+
 export default function Community() {
   const navigate = useNavigate()
   const { user, loading: authLoading, openLoginModal } = useAuth()
@@ -1786,11 +1788,11 @@ export default function Community() {
     return <div className="page-loading">Loading Community…</div>
   }
 
-  if (!user) {
+  if (REQUIRE_COMMUNITY_AUTH && !user) {
     return <CommunityLoginGate />
   }
 
-  if (!user.communityOnboarded) {
+  if (REQUIRE_COMMUNITY_AUTH && user && !user.communityOnboarded) {
     return <CommunityProfileSetup />
   }
 
@@ -1807,25 +1809,37 @@ export default function Community() {
         </div>
 
         <div className="comm-topbar-right">
-          <NotificationBell scope="community" onOpenProfile={(uid) => setCreatorModalUserId(uid)} />
-          <button
-            type="button"
-            className="comm-profile-corner-btn"
-            onClick={() => setEditProfileOpen(true)}
-            title="Edit Profile & Info"
-          >
-            {user.avatarUrl ? (
-              <img src={user.avatarUrl} alt={user.name} className="comm-profile-corner-avatar" />
-            ) : (
-              <span className="comm-profile-corner-initial">
-                {user.name?.[0]?.toUpperCase() || <UserIcon size={16} />}
-              </span>
-            )}
-            <span className="comm-profile-corner-info">
-              <span className="comm-profile-corner-name">{user.name}</span>
-              {user.username && <span className="comm-profile-corner-handle">@{user.username}</span>}
-            </span>
-          </button>
+          {user ? (
+            <>
+              <NotificationBell scope="community" onOpenProfile={(uid) => setCreatorModalUserId(uid)} />
+              <button
+                type="button"
+                className="comm-profile-corner-btn"
+                onClick={() => setEditProfileOpen(true)}
+                title="Edit Profile & Info"
+              >
+                {user.avatarUrl ? (
+                  <img src={user.avatarUrl} alt={user.name} className="comm-profile-corner-avatar" />
+                ) : (
+                  <span className="comm-profile-corner-initial">
+                    {user.name?.[0]?.toUpperCase() || <UserIcon size={16} />}
+                  </span>
+                )}
+                <span className="comm-profile-corner-info">
+                  <span className="comm-profile-corner-name">{user.name}</span>
+                  {user.username && <span className="comm-profile-corner-handle">@{user.username}</span>}
+                </span>
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={openLoginModal}
+            >
+              Sign in
+            </button>
+          )}
         </div>
       </header>
 
