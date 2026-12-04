@@ -29,6 +29,13 @@ const REVEAL_SELECTOR = [
   '[class*="guideCard"]',
   '[class*="careerCard"]',
   '[class*="sectionCard"]',
+  '.trust-item',
+  '.locality-card',
+  '.builder-card-v',
+  '.yt-spotlight-wrap',
+  '.auth-card',
+  '.compare-table-wrap',
+  '[data-reveal]',
 ].join(', ')
 
 export function useScrollReveal() {
@@ -81,6 +88,9 @@ export function useScrollReveal() {
         const delayMs = (idx % 6) * 80
         el.style.setProperty('--reveal-delay', `${delayMs}ms`)
         el.classList.add('zen-reveal')
+        // Optional variant: data-reveal="scale" | "clip" | "left" | "right" | "fade"
+        const variant = el.dataset.reveal
+        if (variant) el.classList.add(`reveal-${variant}`)
 
         const rect = el.getBoundingClientRect()
         if (rect.top < window.innerHeight * 0.96 && rect.bottom > 0) {

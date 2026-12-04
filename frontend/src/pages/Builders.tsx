@@ -43,7 +43,8 @@ export default function Builders() {
     <div className="container" style={{ paddingTop: '40px', paddingBottom: '60px' }}>
       <div className="section-head" style={{ marginBottom: '32px' }}>
         <div>
-          <h2 style={{ marginBottom: '6px' }}>Top Builders</h2>
+          <span className="eyebrow">Developers</span>
+          <h1 className="page-title">Top Builders</h1>
           <p style={{ color: 'var(--muted)' }}>Trusted developers curated by MadrasVeedu</p>
         </div>
         <Link to="/properties" className="link-more">Browse all properties →</Link>

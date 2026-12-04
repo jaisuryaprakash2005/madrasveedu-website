@@ -26,7 +26,7 @@ export const upload = multer({
     destination: config.uploadDir,
     filename: (_req, file, cb) => cb(null, `${Date.now()}-${crypto.randomUUID()}${EXT[file.mimetype] ?? '.jpg'}`),
   }),
-  limits: { fileSize: 5 * 1024 * 1024, files: 10 },
+  limits: { fileSize: 5 * 1024 * 1024, files: 20 },
   fileFilter: (_req, file, cb) => {
     if (EXT[file.mimetype]) cb(null, true);
     else cb(new HttpError(400, 'Only JPG, PNG, WEBP or HEIC images are allowed'));

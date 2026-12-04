@@ -13,6 +13,7 @@ export default function Shortlist() {
 
   return (
     <div className="container page-pad">
+      <span className="eyebrow">Your collection</span>
       <h1>Shortlisted properties</h1>
       {!items ? (
         <div className="page-loading">Loading…</div>

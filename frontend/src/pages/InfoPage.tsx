@@ -22,6 +22,7 @@ import {
   Users,
   X,
 } from '../components/DetailIcons'
+import AnimatedNumber from '../components/AnimatedNumber'
 import { api } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import styles from './InfoPage.module.css'
@@ -84,7 +85,30 @@ function renderContent(slug: string, params: { id?: string }) {
 /* ══════════════════════════════════════════════════════════════
    1. ABOUT US
 ══════════════════════════════════════════════════════════════ */
+interface LiveStats {
+  liveListings: number
+  localityCount?: number
+  localities: { locality: string; count: number }[]
+}
+
 function AboutUsView() {
+  // Live figures from the database — never hard-coded marketing numbers.
+  const [stats, setStats] = useState<LiveStats | null>(null)
+  const [builderCount, setBuilderCount] = useState<number | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    api<LiveStats>('/meta/stats')
+      .then((s) => alive && setStats(s))
+      .catch(() => {})
+    api<{ items: unknown[] }>('/meta/builders')
+      .then((r) => alive && setBuilderCount(r.items.length))
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [])
+
   return (
     <>
       <div
@@ -104,10 +128,10 @@ function AboutUsView() {
 
       <div className={styles.statsStrip}>
         {[
-          { val: '10,000+', label: 'Verified Properties' },
-          { val: '45+', label: 'Chennai Localities' },
-          { val: '98%', label: 'Customer Satisfaction' },
-          { val: '₹1,500 Cr+', label: 'Transactions Facilitated' },
+          { val: <AnimatedNumber value={stats?.liveListings} />, label: 'Verified Properties' },
+          { val: <AnimatedNumber value={stats ? (stats.localityCount ?? stats.localities.length) : undefined} />, label: 'Chennai Localities' },
+          { val: <AnimatedNumber value={builderCount} />, label: 'Partner Builders' },
+          { val: '100%', label: 'Admin-checked Listings' },
         ].map((s) => (
           <div key={s.label} className={styles.statItem}>
             <div className={styles.statVal}>{s.val}</div>
@@ -319,20 +343,42 @@ function CareersView() {
   const [form, setForm] = useState({ name: '', email: '', phone: '', experience: '', note: '' })
   const [submitted, setSubmitted] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [applyError, setApplyError] = useState('')
 
   function openApply(role: CareerRole) {
     setSelectedRole(role)
     setForm({ name: '', email: '', phone: '', experience: '', note: '' })
     setSubmitted(false)
+    setApplyError('')
   }
 
-  function handleSubmit(e: React.FormEvent) {
+  /** Applications are stored as 'career' leads and appear in the admin Enquiries page. */
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
+    if (!selectedRole) return
     setBusy(true)
-    setTimeout(() => {
-      setBusy(false)
+    setApplyError('')
+    try {
+      await api('/enquiries', {
+        method: 'POST',
+        body: {
+          kind: 'career',
+          name: form.name.trim(),
+          email: form.email.trim(),
+          phone: form.phone.trim(),
+          message: [
+            `Application: ${selectedRole.title} (${selectedRole.dept}, ${selectedRole.loc})`,
+            form.experience.trim() && `Experience: ${form.experience.trim()}`,
+            form.note.trim() && `Note: ${form.note.trim()}`,
+          ].filter(Boolean).join(' · ').slice(0, 1000),
+        },
+      })
       setSubmitted(true)
-    }, 600)
+    } catch (err) {
+      setApplyError((err as Error).message || 'Could not submit your application. Please try again.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -487,6 +533,7 @@ function CareersView() {
                     />
                   </div>
 
+                  {applyError && <div className="alert alert-error" role="alert">{applyError}</div>}
                   <button type="submit" className={styles.submitBtn} disabled={busy}>
                     <Send size={15} style={{ marginRight: 6 }} />
                     {busy ? 'Submitting…' : 'Submit Application'}
@@ -514,25 +561,31 @@ function ContactUsView() {
   })
   const [submitted, setSubmitted] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [sendError, setSendError] = useState('')
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (!formData.name.trim() || !formData.phone.trim()) return
 
     setSubmitting(true)
+    setSendError('')
     try {
       await api('/enquiries', {
         method: 'POST',
         body: {
+          kind: 'contact',
           name: formData.name.trim(),
           phone: formData.phone.trim(),
           email: formData.email.trim(),
           message: formData.message.trim() || 'General inquiry from Contact Us page',
         },
-      }).catch(() => { })
+      })
+      setSubmitted(true)
+    } catch (err) {
+      // Never pretend a lead was delivered when it wasn't.
+      setSendError((err as Error).message || 'Could not send your message. Please try again or call us.')
     } finally {
       setSubmitting(false)
-      setSubmitted(true)
     }
   }
 
@@ -687,6 +740,7 @@ function ContactUsView() {
                     />
                   </div>
 
+                  {sendError && <div className="alert alert-error" role="alert">{sendError}</div>}
                   <button type="submit" className={styles.submitBtn} disabled={submitting}>
                     <Send size={15} style={{ marginRight: 6 }} />
                     {submitting ? 'Sending Message…' : 'Submit Message'}

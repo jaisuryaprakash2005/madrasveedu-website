@@ -60,20 +60,17 @@ export async function api<T>(path: string, options: { method?: string; body?: un
       throw new ApiError(404, 'Demo mode — no backend connected')
     }
   }
+  // Demo data is only ever used on the static GitHub Pages build (IS_STATIC_DEMO above).
+  // A real deployment must surface real errors: falling back to mock data here used to
+  // show fake listings and report failed enquiries as "sent".
   let res: Response
   try {
     res = await fetch(`${API_BASE}/api${path}`, { method, headers, body })
   } catch {
-    const mock = getMockResponse(path, method, options.body)
-    if (mock !== undefined) return mock as T
     throw new ApiError(0, 'Unable to reach the server. Please check your connection.')
   }
   const data = (await res.json().catch(() => ({}))) as { message?: string }
   if (!res.ok) {
-    if (res.status === 404 || res.status === 405 || res.status >= 500) {
-      const mock = getMockResponse(path, method, options.body)
-      if (mock !== undefined) return mock as T
-    }
     if (res.status === 401) setToken(null)
     const fallback =
       res.status >= 500

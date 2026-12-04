@@ -7,6 +7,7 @@ import { HttpError, idParam, validate } from '../http.js';
 import { LISTING_TYPES, PROPERTY_TYPES, toProperty, type PropertyRow } from '../models.js';
 import { deleteImages, publicPath, saveUploadedImages, upload } from '../upload.js';
 import { enquiryInput, propertyInput } from '../validation.js';
+import { formLimiter } from '../security.js';
 import { createNotification } from './notifications.js';
 
 export const propertiesRouter = Router();
@@ -21,6 +22,8 @@ const listQuery = z.object({
   locality: z.string().trim().max(80).optional(),
   builder: z.string().trim().max(100).optional(),
   userId: z.coerce.number().int().positive().optional(),
+  /** Comma-separated ids (max 12) — used by the compare page; does not count as a view. */
+  ids: z.string().trim().max(120).optional(),
   q: z.string().trim().max(100).optional(),
   featured: z.enum(['true', 'false']).optional(),
   sort: z.enum(['newest', 'price_asc', 'price_desc', 'area_desc', 'popular']).default('newest'),
@@ -49,6 +52,11 @@ propertiesRouter.get('/', (req, res) => {
   if (q.userId) {
     where.push('p.user_id = ?');
     params.push(q.userId);
+  }
+  if (q.ids) {
+    const ids = [...new Set(q.ids.split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 12);
+    where.push(ids.length ? `p.id IN (${ids.map(() => '?').join(',')})` : '0');
+    params.push(...ids);
   }
   if (q.propertyType) {
     const types = q.propertyType.split(',').filter((t) => (PROPERTY_TYPES as readonly string[]).includes(t));
@@ -191,7 +199,7 @@ propertiesRouter.post('/', requireAuth, upload.array('images', 20), async (req, 
   });
 });
 
-propertiesRouter.post('/:id/enquiries', optionalAuth, (req, res) => {
+propertiesRouter.post('/:id/enquiries', formLimiter, optionalAuth, (req, res) => {
   const id = idParam(req.params.id);
   const input = validate(enquiryInput, req.body);
   const prop = one<{ id: number; user_id: number; title: string }>(

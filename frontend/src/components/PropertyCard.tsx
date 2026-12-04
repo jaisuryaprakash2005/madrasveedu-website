@@ -2,6 +2,8 @@ import { Link } from 'react-router-dom'
 import { imageUrl } from '../lib/api'
 import { FURNISHING_LABEL, formatPrice, headline, pricePerSqft, timeAgo } from '../lib/format'
 import type { Property } from '../lib/types'
+import { MapPin } from './DetailIcons'
+import { CompareButton, FavoriteButton } from './PropertyActions'
 
 export function PropertyImage({ src, alt, className }: { src?: string; alt: string; className?: string }) {
   if (!src) {
@@ -17,9 +19,17 @@ export function PropertyImage({ src, alt, className }: { src?: string; alt: stri
   return <img src={imageUrl(src)} alt={alt} className={className} loading="lazy" />
 }
 
-export default function PropertyCard({ p, layout = 'grid' }: { p: Property; layout?: 'grid' | 'row' }) {
+export default function PropertyCard({ p, layout = 'grid', actions = true }: { p: Property; layout?: 'grid' | 'row'; actions?: boolean }) {
   const perSqft = pricePerSqft(p)
+  // Action buttons sit beside (not inside) the link so the markup stays valid and keyboard-friendly.
   return (
+    <div className={`property-card-wrap ${layout}`}>
+    {actions && p.status === 'approved' && (
+      <div className="card-actions">
+        <CompareButton id={p.id} />
+        <FavoriteButton id={p.id} />
+      </div>
+    )}
     <Link to={`/property/${p.id}`} className={`property-card ${layout}`}>
       <div className="card-media">
         <PropertyImage src={p.images[0]} alt={p.title} />
@@ -27,7 +37,8 @@ export default function PropertyCard({ p, layout = 'grid' }: { p: Property; layo
           {p.isFeatured && <span className="badge badge-featured">Featured</span>}
           <span className="badge badge-light">{p.listingType === 'rent' ? 'For Rent' : 'For Sale'}</span>
         </div>
-        {p.images.length > 1 && <span className="photo-count">📷 {p.images.length}</span>}
+        {p.images.length > 1 && <span className="photo-count" aria-label={`${p.images.length} photos`}>{p.images.length} photos</span>}
+        {p.extraDetails?.propertyStatus ? <span className="card-possession">{String(p.extraDetails.propertyStatus)}</span> : null}
       </div>
       <div className="card-body">
         <div className="card-price">
@@ -35,7 +46,7 @@ export default function PropertyCard({ p, layout = 'grid' }: { p: Property; layo
           {perSqft && <small>{perSqft}</small>}
         </div>
         <h3 className="card-title">{headline(p)}</h3>
-        <p className="card-locality">📍 {p.locality}, {p.city}</p>
+        <p className="card-locality"><MapPin size={13} aria-hidden /> {p.locality}, {p.city}</p>
         <div className="card-facts">
           {p.bhk ? <span>{p.bhk} BHK</span> : null}
           <span>{p.areaSqft.toLocaleString('en-IN')} sq.ft</span>
@@ -48,5 +59,6 @@ export default function PropertyCard({ p, layout = 'grid' }: { p: Property; layo
         </div>
       </div>
     </Link>
+    </div>
   )
 }

@@ -58,6 +58,8 @@ import { SinglePropertyMap } from '../components/PropertyMap'
 import StatusBadge from '../components/StatusBadge'
 import { api, ApiError } from '../lib/api'
 import { useAuth } from '../lib/auth'
+import { recordView, shortlistStore } from '../lib/discovery'
+import { CompareButton } from '../components/PropertyActions'
 import {
   FURNISHING_LABEL,
   POSTED_BY_LABEL,
@@ -275,6 +277,7 @@ export default function PropertyDetail() {
       .then((r) => {
         setProperty(r.property)
         setSimilarProperties(r.similar ?? [])
+        recordView(r.property)
         if (r.property.price > 0) {
           setLoanAmount(Math.round(r.property.price * 0.8))
         }
@@ -400,6 +403,8 @@ export default function PropertyDetail() {
     setProperty({ ...p, isShortlisted: next })
     try {
       await api(`/shortlist/${p.id}`, { method: next ? 'POST' : 'DELETE' })
+      // Keep heart buttons on cards elsewhere in sync.
+      shortlistStore.set((ids) => (next ? [...new Set([...ids, p.id])] : ids.filter((x) => x !== p.id)))
     } catch {
       setProperty({ ...p, isShortlisted: !next })
     }
@@ -645,6 +650,8 @@ export default function PropertyDetail() {
                 <Heart size={15} fill={saved ? '#e11d48' : 'none'} color={saved ? '#e11d48' : '#4a3537'} />
                 <span className={styles.navActionLabel}>{saved ? 'Saved' : 'Save'}</span>
               </button>
+
+              {p.status === 'approved' && <CompareButton id={p.id} withLabel className={styles.navActionBtn} />}
 
               <button type="button" className={styles.navActionBtn} onClick={handleShareClick} title="Share Property">
                 <Share2 size={15} color="#4a3537" />

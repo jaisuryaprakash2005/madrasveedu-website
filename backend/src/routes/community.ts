@@ -34,6 +34,7 @@ interface CommunityPostFull extends CommunityPostRow {
   property_listing_type?: string | null;
   property_price?: number | null;
   enquiries_count?: number;
+  likes_count?: number;
 }
 
 function toPost(r: CommunityPostFull) {
@@ -55,6 +56,7 @@ function toPost(r: CommunityPostFull) {
     propertyListingType: r.property_listing_type ?? null,
     propertyPrice: r.property_price ?? null,
     enquiriesCount: Number(r.enquiries_count ?? 0),
+    likesCount: Number(r.likes_count ?? 0),
     status: r.status,
     rejectionReason: r.rejection_reason,
     createdAt: r.created_at,
@@ -66,7 +68,9 @@ const SELECT = `
   SELECT cp.*, u.name AS author_name, u.username AS author_username, u.avatar_url AS author_avatar, u.city AS author_city,
          p.title AS property_title, p.locality AS property_locality, p.city AS property_city,
          p.property_type, p.listing_type AS property_listing_type, p.price AS property_price,
-         (SELECT COUNT(*) FROM community_post_enquiries cpe WHERE cpe.post_id = cp.id) AS enquiries_count
+         -- top-level comments only: owner replies (parent_id set) are not counted, matching the comments list
+         (SELECT COUNT(*) FROM community_post_enquiries cpe WHERE cpe.post_id = cp.id AND cpe.parent_id IS NULL) AS enquiries_count,
+         (SELECT COUNT(*) FROM liked_community_posts lcp WHERE lcp.post_id = cp.id) AS likes_count
     FROM community_posts cp
     LEFT JOIN users u ON u.id = cp.user_id
     LEFT JOIN properties p ON p.id = cp.property_id`;

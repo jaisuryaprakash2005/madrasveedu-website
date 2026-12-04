@@ -8,9 +8,12 @@ fs.mkdirSync(config.uploadDir, { recursive: true });
 
 export const db = new DatabaseSync(config.dbPath);
 
+// busy_timeout must be set FIRST: all three backends share this file and usually start
+// together (`npm run dev`). Switching to WAL needs a lock, and without a timeout the
+// backend that loses the race crashed with "database is locked".
+db.exec('PRAGMA busy_timeout = 10000;');
 db.exec(`
   PRAGMA journal_mode = WAL;
-  PRAGMA busy_timeout = 5000;
   PRAGMA foreign_keys = ON;
 `);
 
@@ -299,6 +302,22 @@ if (enqPropCol?.notnull === 1 || !enqTargetCol) {
     COMMIT;
     PRAGMA foreign_keys = ON;
   `);
+}
+
+// Performance indexes (additive, idempotent — safe on existing data).
+for (const ddl of [
+  'CREATE INDEX IF NOT EXISTS idx_properties_search ON properties(status, listing_type, created_at)',
+  'CREATE INDEX IF NOT EXISTS idx_properties_locality ON properties(status, locality)',
+  'CREATE INDEX IF NOT EXISTS idx_enquiries_property ON enquiries(property_id)',
+  'CREATE INDEX IF NOT EXISTS idx_enquiries_target ON enquiries(target_user_id)',
+  'CREATE INDEX IF NOT EXISTS idx_enquiries_created ON enquiries(created_at)',
+  'CREATE INDEX IF NOT EXISTS idx_shortlists_property ON shortlists(property_id)',
+]) {
+  try {
+    db.exec(ddl);
+  } catch {
+    // Column may not exist yet on a very old database; another backend's migration adds it.
+  }
 }
 
 /** node:sqlite returns loosely typed rows; this narrows them to our row shapes. */

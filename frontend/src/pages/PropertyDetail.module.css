@@ -2306,3 +2306,58 @@
   border: 1px solid rgba(181, 18, 27, 0.12);
   box-shadow: var(--shadow);
 }
+
+/* ── Signature premium layer (overrides above; same class names) ───────── */
+.pageWrap { background: var(--ivory, #fbf8f4); }
+.subTabsNav { background: rgba(251, 248, 244, .96); border-bottom: 1px solid var(--hairline, rgba(27, 19, 21, .09)); }
+.tabBtn { font-size: 13px; border-radius: 999px; transition: color .3s, background .3s, border-color .3s; }
+.tabBtn:hover { background: #fff; color: var(--ink); border-color: var(--hairline-strong, rgba(27, 19, 21, .16)); }
+.tabBtnActive {
+  background: var(--ink, #1b1315) !important;
+  box-shadow: none !important;
+}
+.propertyHeaderCard,
+.card {
+  border: 1px solid var(--hairline, rgba(27, 19, 21, .09));
+  border-radius: 20px;
+  box-shadow: 0 1px 2px rgba(27, 19, 21, .03);
+  transition: box-shadow .6s cubic-bezier(.16, 1, .3, 1);
+}
+.card { padding: clamp(20px, 2.4vw, 32px); }
+.card:hover { box-shadow: 0 24px 60px -30px rgba(27, 19, 21, .25); }
+.propertyHeaderCard { padding: clamp(22px, 2.6vw, 34px); }
+.propertyTitle {
+  font-family: var(--font-display, Georgia, serif);
+  font-weight: 500;
+  font-size: clamp(24px, 1.2rem + 1.2vw, 34px);
+  letter-spacing: -0.02em;
+  line-height: 1.12;
+}
+.priceValue {
+  font-family: var(--font-display, Georgia, serif);
+  font-weight: 600;
+  font-size: clamp(28px, 1.4rem + 1.2vw, 38px);
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.cardTitle {
+  font-family: var(--font-display, Georgia, serif);
+  font-weight: 500;
+  font-size: clamp(20px, 1rem + .6vw, 24px);
+  letter-spacing: -0.015em;
+  border-bottom: 1px solid var(--hairline, rgba(27, 19, 21, .09));
+  padding-bottom: 14px;
+}
+.overviewItem,
+.overviewItemWide {
+  background: var(--sand, #f5efe7);
+  border: 0;
+  border-radius: 14px;
+  padding: 14px 16px;
+  transition: background .4s, transform .5s cubic-bezier(.16, 1, .3, 1);
+}
+.overviewItem:hover { background: #fff; transform: translateY(-2px); box-shadow: 0 0 0 1px var(--hairline, rgba(27, 19, 21, .09)); }
+.itemLabel { font-size: 10.5px; letter-spacing: .14em; }
+.imageCard { border-radius: 22px; overflow: hidden; }
+.heroImg { transition: transform 1.4s cubic-bezier(.16, 1, .3, 1); }
+.imageCard:hover .heroImg { transform: scale(1.03); }

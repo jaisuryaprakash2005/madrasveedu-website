@@ -6,6 +6,10 @@ export const metaRouter = Router();
 /** Counts used on the home page (live listings, popular localities, by type). */
 metaRouter.get('/stats', (_req, res) => {
   const live = one<{ n: number }>("SELECT COUNT(*) AS n FROM properties WHERE status = 'approved'")!.n;
+  // True number of localities with live listings (`localities` below is only the top 12).
+  const localityCount = one<{ n: number }>(
+    "SELECT COUNT(DISTINCT locality) AS n FROM properties WHERE status = 'approved'",
+  )!.n;
   const localities = many<{ locality: string; count: number }>(
     `SELECT locality, COUNT(*) AS count FROM properties WHERE status = 'approved'
       GROUP BY locality ORDER BY count DESC, locality LIMIT 12`,
@@ -16,7 +20,7 @@ metaRouter.get('/stats', (_req, res) => {
   const byType = many<{ propertyType: string; count: number }>(
     `SELECT property_type AS propertyType, COUNT(*) AS count FROM properties WHERE status = 'approved' GROUP BY property_type`,
   );
-  res.json({ liveListings: live, localities, byListing, byType });
+  res.json({ liveListings: live, localityCount, localities, byListing, byType });
 });
 
 function getLiveBuilderCounts(): Map<string, { total: number; ongoing: number }> {

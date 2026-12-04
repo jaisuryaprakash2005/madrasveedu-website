@@ -30,7 +30,7 @@ myRouter.get('/properties/:id', (req, res) => {
 });
 
 /** Editing a listing sends it back to the admin approval queue. */
-myRouter.put('/properties/:id', upload.array('images', 10), async (req, res) => {
+myRouter.put('/properties/:id', upload.array('images', 20), async (req, res) => {
   const files = (req.files as Express.Multer.File[] | undefined) ?? [];
   let row: PropertyRow;
   let input;

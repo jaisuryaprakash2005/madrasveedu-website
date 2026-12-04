@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import logo from '../assets/logo.png'
+import logoWhite from '../assets/logo-white.png'
 import { useAuth } from '../lib/auth'
 import NotificationBell from './NotificationBell'
 import ProfileModal from './ProfileModal'
@@ -76,15 +77,17 @@ export default function Header() {
   }, [])
 
   const current = location.pathname + location.search
+  // On the home page the header floats transparently over the cinematic hero until the user scrolls.
+  const onHero = location.pathname === '/' && !scrolled && !navOpen
 
   return (
-    <header className={`site-header ${scrolled ? 'scrolled' : ''}`}>
+    <header className={`site-header ${scrolled ? 'scrolled' : ''} ${onHero ? 'on-hero' : ''}`}>
       <div className="container header-inner">
         <button className="nav-toggle" aria-label="Menu" onClick={() => setNavOpen((v) => !v)}>
           <span /><span /><span />
         </button>
         <Link to="/" className="brand" aria-label="MadrasVeedu home">
-          <img src={logo} alt="MadrasVeedu.com" />
+          <img src={onHero ? logoWhite : logo} alt="MadrasVeedu.com" />
         </Link>
         <nav className={`main-nav ${navOpen ? 'open' : ''}`}>
           {NAV.map((n) => (

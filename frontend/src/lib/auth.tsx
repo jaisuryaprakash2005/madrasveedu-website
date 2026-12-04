@@ -180,16 +180,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const uploadAvatar = useCallback(async (file: File) => {
     const fd = new FormData()
     fd.append('avatar', file)
-    const token = getToken()
-    const res = await fetch('/api/auth/avatar', {
-      method: 'POST',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      body: fd,
-    })
-    const data = (await res.json().catch(() => ({}))) as { avatarUrl?: string; user?: User; message?: string }
-    if (!res.ok || !data.avatarUrl) {
-      throw new Error(data.message ?? 'Could not upload photo')
-    }
+    // via api(): honours VITE_API_URL (a bare '/api/...' fetch broke uploads on split deployments)
+    const data = await api<{ avatarUrl?: string; user?: User }>('/auth/avatar', { method: 'POST', body: fd })
+    if (!data.avatarUrl) throw new Error('Could not upload photo')
     if (data.user) setUser(data.user)
     return data.avatarUrl
   }, [])

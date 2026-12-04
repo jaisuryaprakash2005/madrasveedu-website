@@ -177,6 +177,7 @@ export default function MyListings() {
     <div className="container page-pad">
       <div className="section-head">
         <div>
+          <span className="eyebrow">Your properties</span>
           <h1>My Listings</h1>
           <p className="muted">Track the approval status of properties and community posts you posted.</p>
         </div>

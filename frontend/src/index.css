@@ -4585,3 +4585,179 @@ input:focus, select:focus, textarea:focus {
     margin-bottom: -6px;
   }
 }
+
+
+/* ==========================================================================
+   MadrasVeedu Premium Design System — v2 tokens & components (Dec 2026)
+   Additive layer: refines the existing red/pink brand without renaming
+   anything earlier in this file.
+   ========================================================================== */
+:root {
+  /* Type scale (1.2 minor third, fluid at the top end) */
+  --fs-xs: .75rem;
+  --fs-sm: .875rem;
+  --fs-md: 1rem;
+  --fs-lg: 1.2rem;
+  --fs-xl: clamp(1.35rem, 1.1rem + .9vw, 1.6rem);
+  --fs-2xl: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+  --fs-3xl: clamp(2rem, 1.4rem + 2.6vw, 3.1rem);
+  /* 4px spacing scale */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px;
+  --sp-6: 24px; --sp-8: 32px; --sp-10: 40px; --sp-12: 48px; --sp-16: 64px;
+  /* Elevation */
+  --elev-1: 0 1px 2px rgba(43, 27, 29, .06), 0 2px 8px rgba(142, 14, 21, .05);
+  --elev-2: 0 4px 14px rgba(142, 14, 21, .08), 0 1px 3px rgba(43, 27, 29, .06);
+  --elev-3: 0 18px 44px rgba(142, 14, 21, .14), 0 4px 10px rgba(43, 27, 29, .06);
+  /* Motion */
+  --dur-fast: 140ms;
+  --dur-base: 240ms;
+  --dur-slow: 480ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --focus-ring: 0 0 0 3px rgba(181, 18, 27, .32);
+}
+
+/* ── Accessibility ─────────────────────────────────────────────────────── */
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+.skip-link {
+  position: fixed; left: 12px; top: -60px; z-index: 10000;
+  background: var(--red); color: var(--white); padding: 10px 16px; border-radius: 10px;
+  font-weight: 700; transition: top var(--dur-base) var(--ease-out);
+}
+.skip-link:focus { top: 12px; color: var(--white); }
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: 10px;
+}
+
+/* ── Page transitions & loader ─────────────────────────────────────────── */
+/* fill-mode `backwards` (not `both`): a lingering transform would turn this wrapper into the
+   containing block for every position:fixed modal/drawer inside the page. */
+.page-transition { animation: mvPageIn var(--dur-slow) var(--ease-out) backwards; }
+@keyframes mvPageIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+.page-loader { min-height: 55vh; display: grid; place-items: center; }
+.page-loader-mark {
+  width: 44px; height: 44px; border-radius: 50%;
+  border: 3px solid var(--pink-200); border-top-color: var(--red);
+  animation: mvSpin .8s linear infinite;
+}
+@keyframes mvSpin { to { transform: rotate(360deg); } }
+
+/* ── Property card actions (favourite / compare) ───────────────────────── */
+.property-card-wrap { position: relative; height: 100%; display: flex; flex-direction: column; }
+.property-card-wrap > .property-card { flex: 1; }
+.property-card-wrap.row { margin-bottom: 14px; }
+.property-card-wrap.row > .property-card { margin-bottom: 0; }
+.track-card-item .property-card-wrap { width: 100%; }
+.card-actions {
+  position: absolute; top: 10px; right: 10px; z-index: 3;
+  display: flex; gap: 6px;
+}
+.card-action {
+  width: 36px; height: 36px; border-radius: 50%;
+  display: inline-grid; place-items: center; gap: 6px;
+  border: 1px solid rgba(255, 255, 255, .7);
+  background: rgba(255, 255, 255, .88);
+  backdrop-filter: blur(8px);
+  color: var(--ink-2);
+  box-shadow: var(--elev-1);
+  transition: transform var(--dur-fast) var(--ease-out), background var(--dur-fast), color var(--dur-fast);
+}
+.card-action:hover { transform: scale(1.08); background: var(--white); color: var(--red); }
+.card-action:active { transform: scale(.94); }
+.card-action.is-on { color: var(--red); background: var(--white); }
+.cmp-btn.is-on { background: var(--red); color: var(--white); border-color: var(--red); }
+.card-action.with-label { width: auto; border-radius: 999px; padding: 0 14px; display: inline-flex; font-weight: 600; font-size: .85rem; }
+.fav-btn.is-pop svg { animation: mvHeartPop .45s var(--ease-spring); }
+@keyframes mvHeartPop {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.38); }
+  70% { transform: scale(.9); }
+  100% { transform: scale(1); }
+}
+.card-possession {
+  position: absolute; left: 10px; bottom: 10px;
+  background: rgba(255, 255, 255, .92); color: var(--ink-2);
+  font-size: .72rem; font-weight: 700; padding: 3px 9px; border-radius: 999px;
+}
+.card-locality svg { display: inline; vertical-align: -2px; color: var(--red); }
+
+/* ── Toasts ────────────────────────────────────────────────────────────── */
+.mv-toasts {
+  position: fixed; left: 50%; bottom: 88px; transform: translateX(-50%);
+  z-index: 9000; display: flex; flex-direction: column; gap: 8px; align-items: center;
+  pointer-events: none;
+}
+.mv-toast {
+  background: var(--ink); color: var(--white); padding: 10px 18px; border-radius: 999px;
+  font-size: .9rem; font-weight: 600; box-shadow: var(--elev-3);
+  animation: mvToastIn var(--dur-base) var(--ease-out) both;
+}
+.mv-toast.is-error { background: var(--red-dark); }
+@keyframes mvToastIn { from { opacity: 0; transform: translateY(12px) scale(.96); } to { opacity: 1; transform: none; } }
+
+/* ── Compare tray & page ───────────────────────────────────────────────── */
+.compare-tray {
+  position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
+  z-index: 80; display: flex; align-items: center; gap: 12px;
+  padding: 8px 8px 8px 14px; border-radius: 999px;
+  background: rgba(43, 27, 29, .92); color: var(--white);
+  backdrop-filter: blur(12px); box-shadow: var(--elev-3);
+  animation: mvToastIn var(--dur-base) var(--ease-out) both;
+  max-width: calc(100vw - 24px);
+}
+.compare-tray-icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--red); }
+.compare-tray-text { font-size: .9rem; white-space: nowrap; }
+.compare-tray .btn.is-disabled { opacity: .55; }
+.compare-tray-clear { background: rgba(255, 255, 255, .12); border: 0; color: var(--white); width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; }
+.compare-tray-clear:hover { background: rgba(255, 255, 255, .22); }
+@media (max-width: 860px) {
+  .compare-tray { bottom: 80px; left: 12px; right: 12px; transform: none; gap: 8px; animation-name: mvFadeIn; }
+  .compare-tray-text { font-size: .8rem; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+}
+@keyframes mvFadeIn { from { opacity: 0; } to { opacity: 1; } }
+@media (max-width: 600px) {
+  /* Narrow 2-column cards: possession badge and photo count would collide. */
+  .card-media:has(.card-possession) .photo-count { display: none; }
+  .card-action { width: 32px; height: 32px; }
+  .card-actions { top: 8px; right: 8px; gap: 4px; }
+}
+.compare-page h1 { font-size: var(--fs-2xl); letter-spacing: -.02em; }
+.compare-skeleton { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 18px; }
+.compare-scroll { overflow-x: auto; border-radius: var(--radius); box-shadow: var(--elev-2); background: var(--white); border: 1px solid var(--border); }
+.compare-table { width: 100%; border-collapse: collapse; min-width: calc(160px + var(--cols, 3) * 240px); }
+.compare-table th, .compare-table td { padding: 14px 16px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+.compare-table tbody th { width: 160px; color: var(--muted); font-size: var(--fs-sm); font-weight: 600; background: var(--pink-50); }
+.compare-table td { font-weight: 600; color: var(--ink); }
+.compare-table td.is-best { background: var(--green-bg); color: var(--green); position: relative; }
+.compare-table td.is-best::after { content: 'Best'; margin-left: 8px; font-size: .68rem; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; background: var(--green); color: var(--white); padding: 2px 7px; border-radius: 999px; }
+.compare-head { position: relative; display: flex; flex-direction: column; gap: 6px; }
+.compare-thumb { display: block; height: 140px; border-radius: 14px; overflow: hidden; background: var(--pink-100); }
+.compare-thumb img, .compare-thumb .img-placeholder { width: 100%; height: 100%; object-fit: cover; transition: transform var(--dur-slow) var(--ease-out); }
+.compare-thumb:hover img { transform: scale(1.05); }
+.compare-title { font-weight: 700; color: var(--ink); line-height: 1.3; }
+.compare-remove { position: absolute; top: 8px; right: 8px; z-index: 2; width: 28px; height: 28px; border-radius: 50%; border: 0; background: rgba(255, 255, 255, .92); display: grid; place-items: center; color: var(--ink-2); box-shadow: var(--elev-1); }
+.compare-remove:hover { color: var(--red); }
+.compare-amenities { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-weight: 500; font-size: var(--fs-sm); }
+.compare-amenities li.no { color: var(--muted); opacity: .7; }
+.compare-amenities li.has span:first-child { color: var(--green); font-weight: 800; }
+
+/* ── Animated counters ─────────────────────────────────────────────────── */
+.animated-number { font-variant-numeric: tabular-nums; }
+
+/* ── Global reduced-motion guard ───────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

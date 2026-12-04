@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import communityCtaImg from '../assets/community-cta.jpg'
 import logo from '../assets/logo.png'
-import { ApiError, api } from '../lib/api'
+import { ApiError, api, imageUrl } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import NotificationBell from '../components/NotificationBell'
+import '../styles/community-ig.css'
 import {
   Bookmark,
   Building2,
@@ -21,7 +22,7 @@ import {
   PhoneCall,
   Plus,
   Search,
-  Share2,
+  Send,
   UserIcon,
   X,
 } from '../components/DetailIcons'
@@ -48,6 +49,7 @@ interface CommunityPost {
   propertyLocality: string | null
   propertyCity: string | null
   enquiriesCount?: number
+  likesCount?: number
   status: string
   createdAt: string
 }
@@ -78,87 +80,187 @@ interface CreatorDetails {
 }
 
 /* ── helpers ───────────────────────────────────────────── */
-function timeAgo(iso: string): string {
-  const diff = (Date.now() - new Date(iso).getTime()) / 1000
-  if (diff < 60) return 'just now'
-  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`
-  return `${Math.floor(diff / 86400)}d ago`
+/** SQLite stores UTC "YYYY-MM-DD HH:MM:SS" with no zone; parse it as UTC (it was read as local time,
+ *  so a comment posted just now showed as "5h ago" in India). */
+function parseDbDate(value: string): Date {
+  const iso = value.includes('T') ? value : value.replace(' ', 'T')
+  return new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso + 'Z')
 }
 
-/* ── Community Post Card ────────────────────────────────── */
-function CommunityPostCard({
-  post,
-  liked,
-  saved,
-  enquireCount,
-  showStatus,
-  onLike,
-  onToggleSave,
-  onOpenCreator,
-  onOpenEnquiries,
-}: {
+function timeAgo(value: string): string {
+  const diff = Math.max(0, (Date.now() - parseDbDate(value).getTime()) / 1000)
+  if (diff < 60) return 'just now'
+  if (diff < 3600) return `${Math.floor(diff / 60)}m`
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h`
+  if (diff < 86400 * 7) return `${Math.floor(diff / 86400)}d`
+  return `${Math.floor(diff / (86400 * 7))}w`
+}
+
+function memberSince(value: string): string {
+  const d = parseDbDate(value)
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
+}
+
+const plural = (n: number, word: string) => `${n.toLocaleString('en-IN')} ${word}${n === 1 ? '' : 's'}`
+
+/** Open dialogs, newest last: Escape closes only the top one (e.g. a profile opened over comments). */
+const dialogStack: Array<{ current: () => void }> = []
+
+/** Escape closes the dialog and the page behind it stops scrolling while it is open. */
+function useDialog(open: boolean, onClose: () => void) {
+  const closeRef = useRef(onClose)
+  useEffect(() => { closeRef.current = onClose })
+  useEffect(() => {
+    if (!open) return
+    const entry = closeRef
+    dialogStack.push(entry)
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && dialogStack[dialogStack.length - 1] === entry) entry.current()
+    }
+    document.body.style.overflow = 'hidden'
+    window.addEventListener('keydown', onKey)
+    return () => {
+      dialogStack.splice(dialogStack.indexOf(entry), 1)
+      // Unlock only when the last dialog closes (two can close in the same render).
+      if (dialogStack.length === 0) document.body.style.overflow = ''
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+}
+
+function Avatar({ src, name, size = 'md', ring = false }: { src?: string; name?: string; size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl'; ring?: boolean }) {
+  const inner = src ? (
+    <img src={imageUrl(src)} alt="" className="ig-avatar-img" loading="lazy" />
+  ) : (
+    <span className="ig-avatar-initial">{name?.trim()?.[0]?.toUpperCase() || <UserIcon size={14} />}</span>
+  )
+  return (
+    <span className={`ig-avatar ig-avatar-${size}${ring ? ' ig-avatar-ring' : ''}`} aria-hidden="true">
+      {ring ? <span className="ig-avatar-ring-inner">{inner}</span> : inner}
+    </span>
+  )
+}
+
+async function sharePost(post: CommunityPost): Promise<boolean> {
+  const url = `${window.location.origin}/community#post-${post.id}`
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: post.title, text: post.description.slice(0, 100), url })
+      return false
+    } catch {
+      // cancelled or unsupported → fall back to clipboard
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(url)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/* ── Community Post Card (Instagram-style feed post) ────── */
+interface PostCardProps {
   post: CommunityPost
   liked: boolean
   saved: boolean
+  likesCount: number
   enquireCount: number
   showStatus?: boolean
   onLike: () => void
   onToggleSave: () => void
   onOpenCreator: (userId: number) => void
   onOpenEnquiries: (post: CommunityPost) => void
-}) {
+  onCommentAdded: () => void
+}
+
+function CommunityPostCard({
+  post,
+  liked,
+  saved,
+  likesCount,
+  enquireCount,
+  showStatus,
+  onLike,
+  onToggleSave,
+  onOpenCreator,
+  onOpenEnquiries,
+  onCommentAdded,
+}: PostCardProps) {
+  const { user, openLoginModal } = useAuth()
   const [expanded, setExpanded] = useState(false)
   const [copied, setCopied] = useState(false)
-  const short = post.description.length > 180
+  const [burst, setBurst] = useState(0)
+  const [comment, setComment] = useState('')
+  const [posting, setPosting] = useState(false)
+  const [commentNote, setCommentNote] = useState('')
+  const short = post.description.length > 125
+  const handle = post.authorUsername || post.authorName
+  const place = [post.propertyLocality, post.propertyCity].filter(Boolean).join(', ') || post.authorCity || ''
 
   const handleShare = async () => {
-    const url = `${window.location.origin}/community#post-${post.id}`
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: post.title,
-          text: post.description.slice(0, 100),
-          url,
-        })
-        return
-      } catch {
-        // Fallback to clipboard
-      }
-    }
-    try {
-      await navigator.clipboard.writeText(url)
+    if (await sharePost(post)) {
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
-    } catch {
-      // Ignored
+    }
+  }
+
+  const handleLikeClick = () => {
+    if (!user) { openLoginModal(); return }
+    onLike()
+  }
+
+  // Double-tap the photo to like (never un-likes, like Instagram)
+  const handleDoubleTap = () => {
+    if (!user) { openLoginModal(); return }
+    setBurst(b => b + 1)
+    if (!liked) onLike()
+  }
+
+  const handleSaveClick = () => {
+    if (!user) { openLoginModal(); return }
+    onToggleSave()
+  }
+
+  const handleComment = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!user) { openLoginModal(); return }
+    const text = comment.trim()
+    if (!text) return
+    setPosting(true)
+    setCommentNote('')
+    try {
+      await api(`/community/posts/${post.id}/enquiries`, { method: 'POST', body: { message: text } })
+      setComment('')
+      setCommentNote('Comment posted')
+      onCommentAdded()
+      setTimeout(() => setCommentNote(''), 2500)
+    } catch (err) {
+      setCommentNote(err instanceof ApiError ? err.message : 'Could not post comment')
+    } finally {
+      setPosting(false)
     }
   }
 
   return (
-    <div className="comm-post-card" id={`post-${post.id}`}>
-      {/* Author row */}
-      <div className="comm-author-row">
+    <article className="ig-post" id={`post-${post.id}`}>
+      {/* Header */}
+      <header className="ig-post-head">
         <button
           type="button"
-          className="comm-author-trigger"
+          className="ig-post-author"
           onClick={() => onOpenCreator(post.userId)}
           title={`View ${post.authorName}'s profile`}
         >
-          <div className="comm-avatar">
-            {post.authorAvatar ? (
-              <img src={post.authorAvatar} alt={post.authorName} className="comm-avatar-img" />
-            ) : (
-              post.authorName?.[0]?.toUpperCase() || <UserIcon size={16} />
-            )}
-          </div>
-          <div className="comm-author-info">
-            <span className="comm-author-name">{post.authorName}</span>
-            <span className="comm-author-meta">
-              {post.authorUsername ? `@${post.authorUsername} · ` : ''}
-              {timeAgo(post.createdAt)}
+          <Avatar src={post.authorAvatar} name={post.authorName} size="sm" ring />
+          <span className="ig-post-author-text">
+            <span className="ig-post-user">
+              {handle}
+              <span className="ig-post-dot" aria-hidden="true">•</span>
+              <time className="ig-post-time" dateTime={post.createdAt}>{timeAgo(post.createdAt)}</time>
             </span>
-          </div>
+            {place && <span className="ig-post-place">{place}</span>}
+          </span>
         </button>
         {showStatus && post.status && (
           <span className={`comm-status-badge comm-status-${post.status}`}>
@@ -167,83 +269,156 @@ function CommunityPostCard({
             {post.status === 'rejected' && '❌ Rejected'}
           </span>
         )}
-      </div>
+      </header>
 
-      {/* Image */}
+      {/* Photo */}
       {post.imageUrl && (
-        <div className="comm-img-wrap">
-          <img
-            src={post.imageUrl.startsWith('/uploads/') ? post.imageUrl : post.imageUrl}
-            alt={post.title}
-            className="comm-img"
-            loading="lazy"
-          />
+        <div className="ig-post-media" onDoubleClick={handleDoubleTap}>
+          <img src={imageUrl(post.imageUrl)} alt={post.title} className="ig-post-img" loading="lazy" />
+          {burst > 0 && (
+            <span key={burst} className="ig-heart-burst" aria-hidden="true">
+              <Heart size={96} fill="currentColor" />
+            </span>
+          )}
         </div>
       )}
 
-      {/* Body */}
-      <div className="comm-post-body">
-        <h3 className="comm-post-title">{post.title}</h3>
-        <p className="comm-post-desc">
-          {!short || expanded ? post.description : post.description.slice(0, 180) + '…'}
-          {short && (
-            <button className="comm-read-more" onClick={() => setExpanded(e => !e)}>
-              {expanded ? ' Show less' : ' Read more'}
-            </button>
+      {/* Actions */}
+      <div className="ig-actions">
+        <button
+          type="button"
+          className={`ig-icon-btn ig-like ${liked ? 'is-on' : ''}`}
+          onClick={handleLikeClick}
+          aria-pressed={liked}
+          aria-label={liked ? 'Unlike' : 'Like'}
+          title={liked ? 'Unlike' : 'Like'}
+        >
+          <Heart size={24} fill={liked ? 'currentColor' : 'none'} />
+        </button>
+        <button
+          type="button"
+          className="ig-icon-btn"
+          onClick={() => onOpenEnquiries(post)}
+          aria-label="Comments"
+          title="Enquire / Comments"
+        >
+          <MessageCircle size={24} />
+        </button>
+        <button type="button" className="ig-icon-btn" onClick={handleShare} aria-label="Share post" title="Share post">
+          {copied ? <Check size={22} /> : <Send size={22} />}
+        </button>
+        {copied && <span className="ig-copied">Link copied</span>}
+        <button
+          type="button"
+          className={`ig-icon-btn ig-save ${saved ? 'is-on' : ''}`}
+          onClick={handleSaveClick}
+          aria-pressed={saved}
+          aria-label={saved ? 'Remove from saved' : 'Save post'}
+          title={saved ? 'Unsave post' : 'Save post'}
+        >
+          <Bookmark size={24} fill={saved ? 'currentColor' : 'none'} />
+        </button>
+      </div>
+
+      <div className="ig-post-body">
+        <p className="ig-likes">{likesCount > 0 ? plural(likesCount, 'like') : 'Be the first to like this'}</p>
+
+        {/* Caption */}
+        <div className="ig-caption">
+          <button type="button" className="ig-caption-user" onClick={() => onOpenCreator(post.userId)}>
+            {handle}
+          </button>{' '}
+          <span className="ig-caption-title">{post.title}</span>
+          {post.description && (
+            <p className="ig-caption-desc">
+              {!short || expanded ? post.description : post.description.slice(0, 125).trimEnd() + '… '}
+              {short && !expanded && (
+                <button type="button" className="ig-more" onClick={() => setExpanded(true)}>more</button>
+              )}
+            </p>
           )}
-        </p>
+        </div>
 
         {/* Linked property */}
         {post.propertyId && post.propertyTitle && (
-          <Link to={`/property/${post.propertyId}`} className="comm-linked-property">
-            <Building2 size={13} />
-            <span>
-              {post.propertyTitle}
-              {post.propertyLocality && ` · ${post.propertyLocality}, ${post.propertyCity}`}
+          <Link to={`/property/${post.propertyId}`} className="ig-property-chip">
+            <Building2 size={14} />
+            <span className="ig-property-chip-text">
+              <strong>{post.propertyTitle}</strong>
+              {post.propertyLocality && <span>{post.propertyLocality}{post.propertyCity ? `, ${post.propertyCity}` : ''}</span>}
             </span>
+            <span className="ig-property-chip-go" aria-hidden="true">View →</span>
           </Link>
         )}
 
-        {/* Actions */}
-        <div className="comm-actions">
-          <button className={`comm-action-btn ${liked ? 'liked' : ''}`} onClick={onLike} title={liked ? 'Unlike' : 'Like'}>
-            <Heart size={15} fill={liked ? 'currentColor' : 'none'} />
-            <span>{liked ? 'Liked' : 'Like'}</span>
-          </button>
-          <button className="comm-action-btn" onClick={() => onOpenEnquiries(post)} title="Enquire / Comments">
-            <MessageCircle size={15} />
-            <span>Enquire{enquireCount > 0 ? ` (${enquireCount})` : ''}</span>
-          </button>
-          <button className="comm-action-btn" onClick={handleShare} title="Share post">
-            {copied ? <Check size={14} /> : <Share2 size={14} />}
-            <span>{copied ? 'Copied' : 'Share'}</span>
-          </button>
-          <button className={`comm-action-btn ${saved ? 'saved' : ''}`} onClick={onToggleSave} title={saved ? 'Unsave post' : 'Save post'}>
-            <Bookmark size={15} fill={saved ? 'currentColor' : 'none'} />
-            <span>{saved ? 'Saved' : 'Save'}</span>
-          </button>
-        </div>
+        <button type="button" className="ig-view-comments" onClick={() => onOpenEnquiries(post)}>
+          {enquireCount > 0
+            ? enquireCount === 1 ? 'View 1 comment' : `View all ${enquireCount} comments`
+            : 'Enquire or add the first comment'}
+        </button>
+
+        {/* Inline composer */}
+        <form className="ig-inline-composer" onSubmit={handleComment}>
+          <input
+            type="text"
+            value={comment}
+            onChange={e => setComment(e.target.value)}
+            placeholder={user ? 'Add a comment…' : 'Sign in to comment…'}
+            onFocus={() => { if (!user) openLoginModal() }}
+            maxLength={1000}
+            aria-label={`Comment on ${post.title}`}
+          />
+          {comment.trim() && (
+            <button type="submit" className="ig-post-link" disabled={posting}>
+              {posting ? 'Posting…' : 'Post'}
+            </button>
+          )}
+        </form>
+        {commentNote && <p className="ig-inline-note" role="status">{commentNote}</p>}
       </div>
-    </div>
+    </article>
+  )
+}
+
+/* ── Explore tile (Instagram explore grid) ─────────────── */
+function CommunityPostTile({
+  post,
+  likesCount,
+  enquireCount,
+  onOpen,
+}: {
+  post: CommunityPost
+  likesCount: number
+  enquireCount: number
+  onOpen: (post: CommunityPost) => void
+}) {
+  return (
+    <button type="button" className="ig-tile" onClick={() => onOpen(post)} id={`post-${post.id}`} title={post.title}>
+      {post.imageUrl ? (
+        <img src={imageUrl(post.imageUrl)} alt={post.title} loading="lazy" />
+      ) : (
+        <span className="ig-tile-text">{post.title}</span>
+      )}
+      <span className="ig-tile-caption">
+        <strong>{post.propertyTitle || post.title}</strong>
+        {post.propertyLocality && <span>{post.propertyLocality}</span>}
+      </span>
+      <span className="ig-tile-overlay" aria-hidden="true">
+        <span><Heart size={20} fill="currentColor" /> {likesCount}</span>
+        <span><MessageCircle size={20} fill="currentColor" /> {enquireCount}</span>
+      </span>
+    </button>
   )
 }
 
 /* ── Community Explore View (Community Posts Based on Linked Property) ── */
 function CommunityExploreView({
-  likedIds,
-  savedIds,
-  enquireCounts,
-  onLike,
-  onToggleSave,
-  onOpenCreator,
+  likesFor,
+  commentsFor,
   onOpenEnquiries,
 }: {
-  likedIds: Set<number>
-  savedIds: Set<number>
-  enquireCounts: Record<number, number>
-  onLike: (postId: number) => void
-  onToggleSave: (postId: number) => void
-  onOpenCreator: (userId: number) => void
+  likesFor: (post: CommunityPost) => number
+  commentsFor: (post: CommunityPost) => number
   onOpenEnquiries: (post: CommunityPost) => void
 }) {
   const [city, setCity] = useState('Chennai')
@@ -495,9 +670,9 @@ function CommunityExploreView({
 
       {/* Results Grid - Community Posts */}
       {loading ? (
-        <div className="comm-post-grid">
+        <div className="ig-explore-grid">
           {Array.from({ length: 6 }, (_, i) => (
-            <div key={i} className="comm-post-card skeleton-card" style={{ height: '320px' }} />
+            <div key={i} className="ig-tile skeleton-card" />
           ))}
         </div>
       ) : posts.length === 0 ? (
@@ -509,18 +684,14 @@ function CommunityExploreView({
           </button>
         </div>
       ) : (
-        <div className="comm-post-grid">
+        <div className="ig-explore-grid">
           {posts.map(p => (
-            <CommunityPostCard
+            <CommunityPostTile
               key={p.id}
               post={p}
-              liked={likedIds.has(p.id)}
-              saved={savedIds.has(p.id)}
-              enquireCount={enquireCounts[p.id] ?? p.enquiriesCount ?? 0}
-              onLike={() => onLike(p.id)}
-              onToggleSave={() => onToggleSave(p.id)}
-              onOpenCreator={onOpenCreator}
-              onOpenEnquiries={onOpenEnquiries}
+              likesCount={likesFor(p)}
+              enquireCount={commentsFor(p)}
+              onOpen={onOpenEnquiries}
             />
           ))}
         </div>
@@ -553,9 +724,16 @@ function CommunityEditProfileModal({ open, onClose }: { open: boolean; onClose: 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
+  const wasOpen = useRef(false)
 
+  useDialog(open && !!user, onClose)
+
+  // Fill the form only when the dialog opens. Re-running on every `user` change wiped unsaved
+  // name/bio edits as soon as a new profile photo finished uploading (the upload refreshes `user`).
   useEffect(() => {
-    if (open && user) {
+    const justOpened = open && !wasOpen.current
+    wasOpen.current = open
+    if (justOpened && user) {
       setName(user.name || '')
       setUsername(user.username || '')
       setEmail(user.email || '')
@@ -631,7 +809,7 @@ function CommunityEditProfileModal({ open, onClose }: { open: boolean; onClose: 
             title="Change profile photo"
           >
             {avatarUrl ? (
-              <img src={avatarUrl} alt={name} className="comm-setup-avatar-img" />
+              <img src={imageUrl(avatarUrl)} alt={name} className="comm-setup-avatar-img" />
             ) : (
               <span className="comm-setup-avatar-initial">{(name || 'M')[0].toUpperCase()}</span>
             )}
@@ -721,7 +899,7 @@ function CommunityEditProfileModal({ open, onClose }: { open: boolean; onClose: 
   )
 }
 
-/* ── 4. Content Creator Details Popup Modal ──────────────── */
+/* ── 4. Content Creator Details Popup Modal (Instagram-style profile) ── */
 function CreatorProfileModal({
   userId,
   onClose,
@@ -733,7 +911,7 @@ function CreatorProfileModal({
   onViewPosts: (userId: number, name: string) => void
   onViewProperties: (userId: number, name: string) => void
 }) {
-  const { user } = useAuth()
+  const { user, openLoginModal } = useAuth()
   const [creator, setCreator] = useState<CreatorDetails | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -743,6 +921,8 @@ function CreatorProfileModal({
   const [cbSent, setCbSent] = useState(false)
   const [cbError, setCbError] = useState('')
 
+  useDialog(!!userId, onClose)
+
   useEffect(() => {
     if (!userId) return
     setLoading(true)
@@ -750,17 +930,24 @@ function CreatorProfileModal({
     setCreator(null)
     setCbSent(false)
     setCbError('')
-    setPhoneInput(user?.phone || '')
     api<{ creator: CreatorDetails }>(`/community/creators/${userId}`)
       .then(res => setCreator(res.creator))
       .catch(() => setError('Could not load creator details.'))
       .finally(() => setLoading(false))
+  }, [userId])
+
+  // Prefill the phone separately so logging in while the popup is open doesn't reload the profile.
+  useEffect(() => {
+    if (userId) setPhoneInput(user?.phone || '')
   }, [userId, user?.phone])
 
   if (!userId) return null
 
+  const isSelf = !!user && creator?.id === user.id
+
   const handleCallback = async () => {
     if (!creator) return
+    if (!user) { openLoginModal(); return }
     setCbBusy(true)
     setCbError('')
     try {
@@ -781,14 +968,21 @@ function CreatorProfileModal({
 
   return (
     <div className="comm-modal-overlay" onClick={onClose}>
-      <div className="comm-modal-dialog comm-creator-modal" onClick={e => e.stopPropagation()}>
-        <button type="button" className="comm-modal-close" onClick={onClose} title="Close">
+      <div
+        className="comm-modal-dialog comm-creator-modal ig-profile"
+        role="dialog"
+        aria-modal="true"
+        aria-label={creator ? `${creator.name}'s profile` : 'Creator profile'}
+        onClick={e => e.stopPropagation()}
+      >
+        <button type="button" className="comm-modal-close" onClick={onClose} title="Close" aria-label="Close">
           <X size={16} />
         </button>
 
         {loading ? (
-          <div style={{ padding: '32px 0', textAlign: 'center', color: 'var(--muted)' }}>
-            Loading creator profile…
+          <div className="ig-profile-skeleton" aria-label="Loading creator profile">
+            <span className="ig-sk-circle" />
+            <span className="ig-sk-lines"><span /><span /><span /></span>
           </div>
         ) : error || !creator ? (
           <div style={{ padding: '24px 0', textAlign: 'center' }}>
@@ -796,108 +990,92 @@ function CreatorProfileModal({
           </div>
         ) : (
           <>
-            <div className="comm-creator-head">
-              <div className="comm-creator-avatar">
-                {creator.avatarUrl ? (
-                  <img src={creator.avatarUrl} alt={creator.name} className="comm-setup-avatar-img" />
-                ) : (
-                  <span>{creator.name?.[0]?.toUpperCase() || <UserIcon size={24} />}</span>
-                )}
-              </div>
-              <div className="comm-creator-info">
-                <h3 className="comm-ep-title">{creator.name}</h3>
-                <div className="comm-ep-meta">
-                  {creator.username && <span>@{creator.username}</span>}
-                  {creator.city && <span><MapPin size={12} /> {creator.city}</span>}
-                </div>
-              </div>
-            </div>
-
-            {creator.email && (
-              <div className="comm-creator-email">
-                <Mail size={14} />
-                <a href={`mailto:${creator.email}`}>{creator.email}</a>
-              </div>
-            )}
-
-            <div className="comm-creator-bio-box">
-              <span className="comm-field-label">Bio</span>
-              <p className="comm-creator-bio">
-                {creator.bio ? creator.bio : 'No bio added yet.'}
-              </p>
-            </div>
-
-            <div className="comm-creator-stats">
-              <button
-                type="button"
-                className="comm-creator-stat"
-                onClick={() => onViewPosts(creator.id, creator.name)}
-                style={{
-                  background: 'transparent',
-                  border: '1px solid transparent',
-                  borderRadius: '10px',
-                  padding: '6px 8px',
-                  cursor: 'pointer',
-                  transition: 'background .15s, border-color .15s',
-                }}
-                title={`View community posts by ${creator.name}`}
-              >
-                <strong style={{ color: 'var(--red)' }}>{creator.postsCount}</strong>
-                <span style={{ textDecoration: 'underline', textUnderlineOffset: '3px' }}>Community Posts</span>
-              </button>
-              <button
-                type="button"
-                className="comm-creator-stat"
-                onClick={() => onViewProperties(creator.id, creator.name)}
-                style={{
-                  background: 'transparent',
-                  border: '1px solid transparent',
-                  borderRadius: '10px',
-                  padding: '6px 8px',
-                  cursor: 'pointer',
-                  transition: 'background .15s, border-color .15s',
-                }}
-                title={`View properties listed by ${creator.name}`}
-              >
-                <strong style={{ color: 'var(--red)' }}>{creator.propertiesCount}</strong>
-                <span style={{ textDecoration: 'underline', textUnderlineOffset: '3px' }}>Listed Properties</span>
-              </button>
-              <div className="comm-creator-stat">
-                <strong>{new Date(creator.createdAt).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })}</strong>
-                <span>Member Since</span>
-              </div>
-            </div>
-
-            <div className="comm-callback-box">
-              {cbSent ? (
-                <div className="alert alert-success" style={{ margin: 0 }}>
-                  ✓ Callback request sent! Your details are now in {creator.name.split(' ')[0]}&apos;s Enquiries section.
-                </div>
-              ) : (
-                <>
-                  {!user?.phone && (
-                    <input
-                      type="tel"
-                      className="comm-input"
-                      placeholder="Your phone number (optional if email is linked)"
-                      value={phoneInput}
-                      onChange={e => setPhoneInput(e.target.value)}
-                      maxLength={15}
-                    />
-                  )}
-                  {cbError && <div className="alert alert-error">{cbError}</div>}
+            <div className="ig-profile-head">
+              <Avatar src={creator.avatarUrl} name={creator.name} size="xl" ring />
+              <div className="ig-profile-main">
+                <h3 className="ig-profile-handle">{creator.username || creator.name}</h3>
+                <div className="ig-profile-stats">
                   <button
                     type="button"
-                    className="btn btn-primary comm-callback-btn"
-                    onClick={handleCallback}
-                    disabled={cbBusy}
+                    onClick={() => onViewPosts(creator.id, creator.name)}
+                    title={`View community posts by ${creator.name}`}
                   >
-                    <PhoneCall size={16} />
-                    <span>{cbBusy ? 'Sending Request…' : 'Callback'}</span>
+                    <strong>{creator.postsCount}</strong> {creator.postsCount === 1 ? 'post' : 'posts'}
                   </button>
-                </>
-              )}
+                  <button
+                    type="button"
+                    onClick={() => onViewProperties(creator.id, creator.name)}
+                    title={`View properties listed by ${creator.name}`}
+                  >
+                    <strong>{creator.propertiesCount}</strong> {creator.propertiesCount === 1 ? 'property' : 'properties'}
+                  </button>
+                  <span>
+                    <strong>{memberSince(creator.createdAt)}</strong> member since
+                  </span>
+                </div>
+              </div>
             </div>
+
+            <div className="ig-profile-bio">
+              <strong className="ig-profile-name">{creator.name}</strong>
+              <p>{creator.bio ? creator.bio : <span className="muted">No bio added yet.</span>}</p>
+              <div className="ig-profile-meta">
+                {creator.city && <span><MapPin size={13} /> {creator.city}</span>}
+                {creator.email && (
+                  <a href={`mailto:${creator.email}`}><Mail size={13} /> {creator.email}</a>
+                )}
+              </div>
+            </div>
+
+            <div className="ig-profile-actions">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => onViewPosts(creator.id, creator.name)}
+              >
+                <FileText size={15} /> View posts
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => onViewProperties(creator.id, creator.name)}
+              >
+                <Building2 size={15} /> Properties
+              </button>
+            </div>
+
+            {!isSelf && (
+              <div className="comm-callback-box">
+                {cbSent ? (
+                  <div className="alert alert-success" style={{ margin: 0 }}>
+                    ✓ Callback request sent! Your details are now in {creator.name.split(' ')[0]}&apos;s Enquiries section.
+                  </div>
+                ) : (
+                  <>
+                    {user && !user.phone && (
+                      <input
+                        type="tel"
+                        className="comm-input"
+                        placeholder="Your phone number (optional if email is linked)"
+                        value={phoneInput}
+                        onChange={e => setPhoneInput(e.target.value)}
+                        maxLength={15}
+                      />
+                    )}
+                    {cbError && <div className="alert alert-error">{cbError}</div>}
+                    <button
+                      type="button"
+                      className="btn btn-primary comm-callback-btn"
+                      onClick={handleCallback}
+                      disabled={cbBusy}
+                    >
+                      <PhoneCall size={16} />
+                      <span>{cbBusy ? 'Sending Request…' : user ? 'Callback' : 'Sign in to request a callback'}</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
           </>
         )}
       </div>
@@ -905,13 +1083,25 @@ function CreatorProfileModal({
   )
 }
 
-/* ── 5. Post Enquiries / Comments Modal ───────────────────── */
+/* ── 5. Post Enquiries / Comments Modal (Instagram split view) ── */
 function PostEnquiriesModal({
   post,
+  liked,
+  saved,
+  likesCount,
+  onLike,
+  onToggleSave,
+  onOpenCreator,
   onClose,
   onCountChange,
 }: {
   post: CommunityPost | null
+  liked: boolean
+  saved: boolean
+  likesCount: number
+  onLike: () => void
+  onToggleSave: () => void
+  onOpenCreator: (userId: number) => void
   onClose: () => void
   onCountChange: (postId: number, count: number) => void
 }) {
@@ -925,6 +1115,11 @@ function PostEnquiriesModal({
   const [replyBusy, setReplyBusy] = useState(false)
   const [clearingAll, setClearingAll] = useState(false)
   const [error, setError] = useState('')
+  const [copied, setCopied] = useState(false)
+  const composerRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+
+  useDialog(!!post, onClose)
 
   useEffect(() => {
     if (!post) return
@@ -948,12 +1143,11 @@ function PostEnquiriesModal({
   const isCreator = user?.id === post.userId
   const topComments = items.filter(i => !i.parentId)
   const repliesByParent = items.reduce<Record<number, CommunityPostEnquiry[]>>((acc, item) => {
-    if (item.parentId) {
-      if (!acc[item.parentId]) acc[item.parentId] = []
-      acc[item.parentId].push(item)
-    }
+    if (item.parentId) (acc[item.parentId] ??= []).push(item)
     return acc
   }, {})
+  // Replies read top-to-bottom in the order they were written (the API returns newest first).
+  for (const list of Object.values(repliesByParent)) list.sort((a, b) => a.id - b.id)
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
@@ -974,6 +1168,7 @@ function PostEnquiriesModal({
         const next = [res.item, ...items]
         setItems(next)
         onCountChange(post.id, next.filter(i => !i.parentId).length)
+        listRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
       }
       setMessage('')
     } catch (err) {
@@ -1007,10 +1202,15 @@ function PostEnquiriesModal({
     }
   }
 
-  const handleDeleteOne = async (enquiryId: number) => {
+  const handleDeleteOne = async (item: CommunityPostEnquiry) => {
+    const replyCount = repliesByParent[item.id]?.length ?? 0
+    const what = item.parentId
+      ? 'this reply'
+      : replyCount ? `this comment and its ${replyCount === 1 ? 'reply' : `${replyCount} replies`}` : 'this comment'
+    if (!window.confirm(`Delete ${what}? This can't be undone.`)) return
     try {
-      await api(`/community/posts/${post.id}/enquiries/${enquiryId}`, { method: 'DELETE' })
-      const next = items.filter(i => i.id !== enquiryId && i.parentId !== enquiryId)
+      await api(`/community/posts/${post.id}/enquiries/${item.id}`, { method: 'DELETE' })
+      const next = items.filter(i => i.id !== item.id && i.parentId !== item.id)
       setItems(next)
       onCountChange(post.id, next.filter(i => !i.parentId).length)
     } catch (err) {
@@ -1020,6 +1220,7 @@ function PostEnquiriesModal({
 
   const handleDeleteAll = async () => {
     if (!isCreator) return
+    if (!window.confirm(`Delete all ${plural(topComments.length, 'comment')} and replies on this post? This can't be undone.`)) return
     setClearingAll(true)
     setError('')
     try {
@@ -1033,175 +1234,251 @@ function PostEnquiriesModal({
     }
   }
 
+  const handleShare = async () => {
+    if (await sharePost(post)) {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    }
+  }
+
+  const requireUser = (fn: () => void) => () => { if (!user) openLoginModal(); else fn() }
+  const handle = post.authorUsername || post.authorName
   const headingTarget = post.propertyTitle || post.title
 
   return (
-    <div className="comm-modal-overlay" onClick={onClose}>
-      <div className="comm-modal-dialog comm-ig-modal" onClick={e => e.stopPropagation()}>
-        {/* Clean Heading Bar (no user details) */}
-        <div className="comm-ig-header">
-          <h3 className="comm-ig-heading">Comment for {headingTarget}</h3>
-          <div className="comm-ig-header-actions">
-            {isCreator && items.length > 0 && (
-              <button
-                type="button"
-                className="comm-ig-clear-btn"
-                onClick={handleDeleteAll}
-                disabled={clearingAll}
-              >
-                {clearingAll ? 'Clearing…' : 'Delete All'}
-              </button>
-            )}
-            <button type="button" className="comm-ig-close-btn" onClick={onClose} title="Close">
-              <X size={18} />
-            </button>
+    <div className="comm-modal-overlay ig-comments-overlay" onClick={onClose}>
+      <button type="button" className="ig-overlay-close" onClick={onClose} aria-label="Close">
+        <X size={26} />
+      </button>
+      <div
+        className={`comm-ig-modal ig-comments ${post.imageUrl ? 'has-media' : ''}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Comments for ${headingTarget}`}
+        onClick={e => e.stopPropagation()}
+      >
+        {post.imageUrl && (
+          <div className="ig-comments-media">
+            <img src={imageUrl(post.imageUrl)} alt={post.title} />
           </div>
-        </div>
+        )}
 
-        {/* Scrollable Instagram-style Comments List */}
-        <div className="comm-ig-list">
-          {error && <div className="alert alert-error" style={{ margin: '8px 16px' }}>{error}</div>}
-
-          {loading ? (
-            <p className="muted small" style={{ textAlign: 'center', padding: '24px 16px' }}>Loading comments…</p>
-          ) : topComments.length === 0 ? (
-            <div className="comm-ig-empty">
-              <strong>No comments yet</strong>
-              <span>Start the conversation on this property.</span>
+        <div className="ig-comments-panel">
+          {/* Header: author + property */}
+          <div className="ig-comments-head">
+            <button type="button" className="ig-post-author" onClick={() => onOpenCreator(post.userId)}>
+              <Avatar src={post.authorAvatar} name={post.authorName} size="sm" ring />
+              <span className="ig-post-author-text">
+                <span className="ig-post-user">{handle}</span>
+                {post.propertyId && post.propertyTitle ? (
+                  <span className="ig-post-place">{headingTarget}</span>
+                ) : (
+                  post.authorCity && <span className="ig-post-place">{post.authorCity}</span>
+                )}
+              </span>
+            </button>
+            <div className="comm-ig-header-actions">
+              {isCreator && items.length > 0 && (
+                <button
+                  type="button"
+                  className="comm-ig-clear-btn"
+                  onClick={handleDeleteAll}
+                  disabled={clearingAll}
+                >
+                  {clearingAll ? 'Clearing…' : 'Delete All'}
+                </button>
+              )}
+              <button type="button" className="comm-ig-close-btn" onClick={onClose} title="Close" aria-label="Close">
+                <X size={18} />
+              </button>
             </div>
-          ) : (
-            topComments.map(c => {
-              const canDelete = user?.id === c.userId || isCreator
-              const replies = repliesByParent[c.id] ?? []
-              return (
-                <div key={c.id} className="comm-ig-thread">
-                  <div className="comm-ig-row">
-                    <div className="comm-ig-avatar">
-                      {c.authorAvatar ? (
-                        <img src={c.authorAvatar} alt={c.authorName} className="comm-setup-avatar-img" />
-                      ) : (
-                        <span>{c.authorName?.[0]?.toUpperCase() || <UserIcon size={14} />}</span>
-                      )}
-                    </div>
-                    <div className="comm-ig-content">
-                      <p className="comm-ig-text">
-                        <strong className="comm-ig-user">{c.authorUsername || c.authorName}</strong>{' '}
-                        {c.message}
-                      </p>
-                      <div className="comm-ig-submeta">
-                        <span>{timeAgo(c.createdAt)}</span>
-                        {isCreator && (
-                          <button
-                            type="button"
-                            className="comm-ig-reply-link"
-                            onClick={() => {
-                              setReplyingTo(replyingTo === c.id ? null : c.id)
-                              setReplyText('')
-                            }}
-                          >
-                            {replyingTo === c.id ? 'Cancel' : 'Reply'}
-                          </button>
-                        )}
-                        {canDelete && (
-                          <button
-                            type="button"
-                            className="comm-ig-del-link"
-                            onClick={() => handleDeleteOne(c.id)}
-                            title={user?.id === c.userId ? 'Delete your comment' : 'Delete comment (Creator)'}
-                          >
-                            Delete
-                          </button>
-                        )}
-                      </div>
+          </div>
 
-                      {/* Owner inline reply form */}
-                      {isCreator && replyingTo === c.id && (
-                        <form className="comm-ig-reply-form" onSubmit={e => handleReplySubmit(e, c.id)}>
-                          <input
-                            type="text"
-                            className="comm-ig-reply-input"
-                            placeholder={`Reply to ${c.authorUsername || c.authorName}…`}
-                            value={replyText}
-                            onChange={e => setReplyText(e.target.value)}
-                            maxLength={1000}
-                            autoFocus
-                            required
-                          />
-                          <button type="submit" className="comm-ig-post-btn" disabled={replyBusy || !replyText.trim()}>
-                            {replyBusy ? '…' : 'Reply'}
-                          </button>
-                        </form>
-                      )}
+          <div className="comm-ig-list" ref={listRef}>
+            {/* Caption as the first entry, like Instagram */}
+            <div className="comm-ig-row ig-caption-row">
+              <Avatar src={post.authorAvatar} name={post.authorName} size="sm" />
+              <div className="comm-ig-content">
+                <p className="comm-ig-text">
+                  <strong className="comm-ig-user">{handle}</strong>{' '}
+                  <strong className="ig-caption-title">{post.title}</strong>
+                </p>
+                {post.description && <p className="comm-ig-text ig-caption-full">{post.description}</p>}
+                {post.propertyId && post.propertyTitle && (
+                  <Link to={`/property/${post.propertyId}`} className="ig-property-chip ig-property-chip-sm" onClick={onClose}>
+                    <Building2 size={13} />
+                    <span className="ig-property-chip-text">
+                      <strong>{post.propertyTitle}</strong>
+                      {post.propertyLocality && <span>{post.propertyLocality}{post.propertyCity ? `, ${post.propertyCity}` : ''}</span>}
+                    </span>
+                    <span className="ig-property-chip-go" aria-hidden="true">View →</span>
+                  </Link>
+                )}
+                <div className="comm-ig-submeta"><span>{timeAgo(post.createdAt)}</span></div>
+              </div>
+            </div>
 
-                      {/* Owner replies */}
-                      {replies.length > 0 && (
-                        <div className="comm-ig-replies">
-                          {replies.map(r => (
-                            <div key={r.id} className="comm-ig-reply-row">
-                              <div className="comm-ig-avatar-sm">
-                                {r.authorAvatar ? (
-                                  <img src={r.authorAvatar} alt={r.authorName} className="comm-setup-avatar-img" />
-                                ) : (
-                                  <span>{r.authorName?.[0]?.toUpperCase() || <UserIcon size={12} />}</span>
-                                )}
-                              </div>
-                              <div className="comm-ig-content">
-                                <p className="comm-ig-text">
-                                  <strong className="comm-ig-user">{r.authorUsername || r.authorName}</strong>
-                                  <span className="comm-ig-owner-badge">Owner</span>{' '}
-                                  {r.message}
-                                </p>
-                                <div className="comm-ig-submeta">
-                                  <span>{timeAgo(r.createdAt)}</span>
-                                  {(user?.id === r.userId || isCreator) && (
-                                    <button
-                                      type="button"
-                                      className="comm-ig-del-link"
-                                      onClick={() => handleDeleteOne(r.id)}
-                                    >
-                                      Delete
-                                    </button>
-                                  )}
+            {error && <div className="alert alert-error" style={{ margin: '8px 0' }}>{error}</div>}
+
+            {loading ? (
+              <p className="muted small" style={{ textAlign: 'center', padding: '24px 16px' }}>Loading comments…</p>
+            ) : topComments.length === 0 ? (
+              <div className="comm-ig-empty">
+                <strong>No comments yet</strong>
+                <span>Start the conversation on this property.</span>
+              </div>
+            ) : (
+              topComments.map(c => {
+                const canDelete = user?.id === c.userId || isCreator
+                const replies = repliesByParent[c.id] ?? []
+                return (
+                  <div key={c.id} className="comm-ig-thread">
+                    <div className="comm-ig-row">
+                      <button type="button" className="ig-avatar-btn" onClick={() => onOpenCreator(c.userId)} aria-label={`View ${c.authorName}'s profile`}>
+                        <Avatar src={c.authorAvatar} name={c.authorName} size="sm" />
+                      </button>
+                      <div className="comm-ig-content">
+                        <p className="comm-ig-text">
+                          <strong className="comm-ig-user">{c.authorUsername || c.authorName}</strong>{' '}
+                          {c.message}
+                        </p>
+                        <div className="comm-ig-submeta">
+                          <span>{timeAgo(c.createdAt)}</span>
+                          {isCreator && (
+                            <button
+                              type="button"
+                              className="comm-ig-reply-link"
+                              onClick={() => {
+                                setReplyingTo(replyingTo === c.id ? null : c.id)
+                                setReplyText('')
+                              }}
+                            >
+                              {replyingTo === c.id ? 'Cancel' : 'Reply'}
+                            </button>
+                          )}
+                          {canDelete && (
+                            <button
+                              type="button"
+                              className="comm-ig-del-link"
+                              onClick={() => handleDeleteOne(c)}
+                              title={user?.id === c.userId ? 'Delete your comment' : 'Delete comment (Creator)'}
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Owner inline reply form */}
+                        {isCreator && replyingTo === c.id && (
+                          <form className="comm-ig-reply-form" onSubmit={e => handleReplySubmit(e, c.id)}>
+                            <input
+                              type="text"
+                              className="comm-ig-reply-input"
+                              placeholder={`Reply to ${c.authorUsername || c.authorName}…`}
+                              value={replyText}
+                              onChange={e => setReplyText(e.target.value)}
+                              maxLength={1000}
+                              autoFocus
+                              required
+                            />
+                            <button type="submit" className="comm-ig-post-btn" disabled={replyBusy || !replyText.trim()}>
+                              {replyBusy ? '…' : 'Reply'}
+                            </button>
+                          </form>
+                        )}
+
+                        {/* Owner replies */}
+                        {replies.length > 0 && (
+                          <div className="comm-ig-replies">
+                            {replies.map(r => (
+                              <div key={r.id} className="comm-ig-reply-row">
+                                <Avatar src={r.authorAvatar} name={r.authorName} size="xs" />
+                                <div className="comm-ig-content">
+                                  <p className="comm-ig-text">
+                                    <strong className="comm-ig-user">{r.authorUsername || r.authorName}</strong>
+                                    <span className="comm-ig-owner-badge">Owner</span>{' '}
+                                    {r.message}
+                                  </p>
+                                  <div className="comm-ig-submeta">
+                                    <span>{timeAgo(r.createdAt)}</span>
+                                    {(user?.id === r.userId || isCreator) && (
+                                      <button
+                                        type="button"
+                                        className="comm-ig-del-link"
+                                        onClick={() => handleDeleteOne(r)}
+                                      >
+                                        Delete
+                                      </button>
+                                    )}
+                                  </div>
                                 </div>
                               </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
-              )
-            })
-          )}
-        </div>
-
-        {/* Sticky Bottom Instagram-style Comment Composer */}
-        <form className="comm-ig-composer" onSubmit={handleSubmit}>
-          <div className="comm-ig-avatar-sm">
-            {user?.avatarUrl ? (
-              <img src={user.avatarUrl} alt={user.name} className="comm-setup-avatar-img" />
-            ) : (
-              <span>{user?.name?.[0]?.toUpperCase() || <UserIcon size={13} />}</span>
+                )
+              })
             )}
           </div>
-          <input
-            type="text"
-            className="comm-ig-input"
-            placeholder="Add a comment…"
-            value={message}
-            onChange={e => setMessage(e.target.value)}
-            maxLength={1000}
-            required
-          />
-          <button
-            type="submit"
-            className="comm-ig-post-btn"
-            disabled={submitting || !message.trim()}
-          >
-            {submitting ? '…' : 'Post'}
-          </button>
-        </form>
+
+          {/* Action bar */}
+          <div className="ig-comments-actions">
+            <div className="ig-actions">
+              <button
+                type="button"
+                className={`ig-icon-btn ig-like ${liked ? 'is-on' : ''}`}
+                onClick={requireUser(onLike)}
+                aria-pressed={liked}
+                aria-label={liked ? 'Unlike' : 'Like'}
+              >
+                <Heart size={24} fill={liked ? 'currentColor' : 'none'} />
+              </button>
+              <button type="button" className="ig-icon-btn" onClick={() => composerRef.current?.focus()} aria-label="Write a comment">
+                <MessageCircle size={24} />
+              </button>
+              <button type="button" className="ig-icon-btn" onClick={handleShare} aria-label="Share post">
+                {copied ? <Check size={22} /> : <Send size={22} />}
+              </button>
+              {copied && <span className="ig-copied">Link copied</span>}
+              <button
+                type="button"
+                className={`ig-icon-btn ig-save ${saved ? 'is-on' : ''}`}
+                onClick={requireUser(onToggleSave)}
+                aria-pressed={saved}
+                aria-label={saved ? 'Remove from saved' : 'Save post'}
+              >
+                <Bookmark size={24} fill={saved ? 'currentColor' : 'none'} />
+              </button>
+            </div>
+            <p className="ig-likes">{likesCount > 0 ? plural(likesCount, 'like') : 'Be the first to like this'}</p>
+            <p className="ig-comments-date">{parseDbDate(post.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
+          </div>
+
+          {/* Composer */}
+          <form className="comm-ig-composer" onSubmit={handleSubmit}>
+            <Avatar src={user?.avatarUrl} name={user?.name} size="xs" />
+            <input
+              ref={composerRef}
+              type="text"
+              className="comm-ig-input"
+              placeholder={user ? 'Add a comment…' : 'Sign in to comment…'}
+              value={message}
+              onChange={e => setMessage(e.target.value)}
+              onFocus={() => { if (!user) openLoginModal() }}
+              maxLength={1000}
+            />
+            <button
+              type="submit"
+              className="comm-ig-post-btn"
+              disabled={submitting || !message.trim()}
+            >
+              {submitting ? '…' : 'Post'}
+            </button>
+          </form>
+        </div>
       </div>
     </div>
   )
@@ -1227,6 +1504,7 @@ export default function Community() {
   const [filterUser, setFilterUser] = useState<{ id: number; name: string } | null>(null)
   const [enquirePost, setEnquirePost] = useState<CommunityPost | null>(null)
   const [enquireCounts, setEnquireCounts] = useState<Record<number, number>>({})
+  const [likeCounts, setLikeCounts] = useState<Record<number, number>>({})
   const [userSearch, setUserSearch] = useState('')
   const [userResults, setUserResults] = useState<
     Array<{ id: number; name: string; username: string; avatarUrl: string; city: string; bio: string; postCount: number }>
@@ -1340,8 +1618,16 @@ export default function Community() {
     feedRef.current?.scrollIntoView({ behavior: 'smooth' })
   }
 
-  async function handleToggleLike(postId: number) {
+  const likesFor = (p: CommunityPost) => likeCounts[p.id] ?? p.likesCount ?? 0
+  const commentsFor = (p: CommunityPost) => enquireCounts[p.id] ?? p.enquiriesCount ?? 0
+  const bumpComments = (p: CommunityPost) =>
+    setEnquireCounts(prev => ({ ...prev, [p.id]: (prev[p.id] ?? p.enquiriesCount ?? 0) + 1 }))
+
+  async function handleToggleLike(post: CommunityPost) {
+    const postId = post.id
     const isCurrentlyLiked = likedIds.has(postId)
+    const before = likesFor(post)
+    setLikeCounts(prev => ({ ...prev, [postId]: Math.max(0, before + (isCurrentlyLiked ? -1 : 1)) }))
     setLikedIds(prev => {
       const next = new Set(prev)
       if (isCurrentlyLiked) next.delete(postId)
@@ -1360,6 +1646,7 @@ export default function Community() {
         await api(`/community/posts/${postId}/like`, { method: 'POST' })
       }
     } catch {
+      setLikeCounts(prev => ({ ...prev, [postId]: before }))
       setLikedIds(prev => {
         const next = new Set(prev)
         if (isCurrentlyLiked) next.add(postId)
@@ -1399,6 +1686,19 @@ export default function Community() {
     }
   }
 
+  // Real authors from the posts on screen — used for the stories row and the right-hand rail.
+  const feedAuthors: Array<{ id: number; name: string; username: string; avatar: string; city: string }> = []
+  if (activeTab !== 'explore') {
+    const seen = new Set<number>()
+    for (const p of posts) {
+      if (seen.has(p.userId)) continue
+      seen.add(p.userId)
+      feedAuthors.push({ id: p.userId, name: p.authorName, username: p.authorUsername || '', avatar: p.authorAvatar || '', city: p.authorCity || '' })
+    }
+  }
+  const showStories = activeTab === 'home' && !filterUser && !loading && feedAuthors.length > 0
+  const suggested = feedAuthors.filter(a => a.id !== user?.id).slice(0, 5)
+
   if (authLoading) {
     return <div className="page-loading">Loading Community…</div>
   }
@@ -1426,7 +1726,7 @@ export default function Community() {
                 title="Edit Profile & Info"
               >
                 {user.avatarUrl ? (
-                  <img src={user.avatarUrl} alt={user.name} className="comm-profile-corner-avatar" />
+                  <img src={imageUrl(user.avatarUrl)} alt={user.name} className="comm-profile-corner-avatar" />
                 ) : (
                   <span className="comm-profile-corner-initial">
                     {user.name?.[0]?.toUpperCase() || <UserIcon size={16} />}
@@ -1598,12 +1898,8 @@ export default function Community() {
         <main className="comm-feed" ref={feedRef}>
           {activeTab === 'explore' ? (
             <CommunityExploreView
-              likedIds={likedIds}
-              savedIds={savedIds}
-              enquireCounts={enquireCounts}
-              onLike={handleToggleLike}
-              onToggleSave={handleToggleSave}
-              onOpenCreator={uid => setCreatorModalUserId(uid)}
+              likesFor={likesFor}
+              commentsFor={commentsFor}
               onOpenEnquiries={p => setEnquirePost(p)}
             />
           ) : (
@@ -1685,7 +1981,7 @@ export default function Community() {
                           >
                             {u.avatarUrl ? (
                               <img
-                                src={u.avatarUrl}
+                                src={imageUrl(u.avatarUrl)}
                                 alt={u.name}
                                 style={{ width: '40px', height: '40px', borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
                               />
@@ -1730,6 +2026,25 @@ export default function Community() {
                 )}
               </div>
 
+              {/* Stories row — creators in this feed */}
+              {showStories && (
+                <div className="ig-stories" role="list" aria-label="Creators in this feed">
+                  {feedAuthors.map(a => (
+                    <button
+                      key={a.id}
+                      type="button"
+                      role="listitem"
+                      className="ig-story"
+                      onClick={() => setCreatorModalUserId(a.id)}
+                      title={`View ${a.name}'s profile`}
+                    >
+                      <Avatar src={a.avatar} name={a.name} size="lg" ring />
+                      <span className="ig-story-name">{a.username || a.name.split(' ')[0]}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
               {/* Sort / Title bar */}
               <div className="comm-filter-bar">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -1769,9 +2084,9 @@ export default function Community() {
 
               {/* Post list */}
               {loading ? (
-                <div className="comm-post-grid">
-                  {Array.from({ length: 6 }, (_, i) => (
-                    <div key={i} className="comm-post-card skeleton-card" style={{ height: '320px' }} />
+                <div className="ig-feed">
+                  {Array.from({ length: 3 }, (_, i) => (
+                    <div key={i} className="ig-post ig-post-skeleton skeleton-card" />
                   ))}
                 </div>
               ) : posts.length === 0 ? (
@@ -1801,19 +2116,21 @@ export default function Community() {
                   )}
                 </div>
               ) : (
-                <div className="comm-post-grid">
+                <div className="ig-feed">
                   {posts.map(p => (
                     <CommunityPostCard
                       key={p.id}
                       post={p}
                       liked={likedIds.has(p.id)}
                       saved={savedIds.has(p.id)}
-                      enquireCount={enquireCounts[p.id] ?? p.enquiriesCount ?? 0}
+                      likesCount={likesFor(p)}
+                      enquireCount={commentsFor(p)}
                       showStatus={activeTab === 'my-posts'}
-                      onLike={() => handleToggleLike(p.id)}
+                      onLike={() => handleToggleLike(p)}
                       onToggleSave={() => handleToggleSave(p.id)}
                       onOpenCreator={uid => setCreatorModalUserId(uid)}
                       onOpenEnquiries={postItem => setEnquirePost(postItem)}
+                      onCommentAdded={() => bumpComments(p)}
                     />
                   ))}
                 </div>
@@ -1830,6 +2147,45 @@ export default function Community() {
             </>
           )}
         </main>
+
+        {/* ── Right rail (wide screens) ─────────────── */}
+        <aside className="comm-sidebar-right" aria-label="Your account and suggested creators">
+          {user ? (
+            <div className="ig-rail-me">
+              <Avatar src={user.avatarUrl} name={user.name} size="md" />
+              <span className="ig-rail-text">
+                <strong>{user.username || user.name}</strong>
+                <span>{user.name}</span>
+              </span>
+              <button type="button" className="ig-rail-link" onClick={() => setEditProfileOpen(true)}>Edit</button>
+            </div>
+          ) : (
+            <div className="ig-rail-signin">
+              <p>Sign in to like, save and comment on property stories.</p>
+              <button type="button" className="btn btn-primary btn-sm" onClick={openLoginModal}>Sign in</button>
+            </div>
+          )}
+
+          {suggested.length > 0 && (
+            <div className="ig-rail-section">
+              <div className="ig-rail-title">Creators in this feed</div>
+              {suggested.map(a => (
+                <div key={a.id} className="ig-rail-row">
+                  <button type="button" className="ig-rail-person" onClick={() => setCreatorModalUserId(a.id)}>
+                    <Avatar src={a.avatar} name={a.name} size="sm" />
+                    <span className="ig-rail-text">
+                      <strong>{a.username || a.name}</strong>
+                      <span>{a.city ? `${a.name} · ${a.city}` : a.name}</span>
+                    </span>
+                  </button>
+                  <button type="button" className="ig-rail-link" onClick={() => setCreatorModalUserId(a.id)}>View</button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <p className="ig-rail-foot">MadrasVeedu Community · Verified owners sharing real property stories</p>
+        </aside>
       </div>
 
       {/* Property Listing Requirement Modal */}
@@ -1880,31 +2236,39 @@ export default function Community() {
       {/* Edit Profile Modal */}
       <CommunityEditProfileModal open={editProfileOpen} onClose={() => setEditProfileOpen(false)} />
 
-      {/* Content Creator Details Modal */}
+      {/* Post Enquiries / Comments Modal */}
+      <PostEnquiriesModal
+        post={enquirePost}
+        liked={!!enquirePost && likedIds.has(enquirePost.id)}
+        saved={!!enquirePost && savedIds.has(enquirePost.id)}
+        likesCount={enquirePost ? likesFor(enquirePost) : 0}
+        onLike={() => { if (enquirePost) handleToggleLike(enquirePost) }}
+        onToggleSave={() => { if (enquirePost) handleToggleSave(enquirePost.id) }}
+        onOpenCreator={uid => setCreatorModalUserId(uid)}
+        onClose={() => setEnquirePost(null)}
+        onCountChange={(postId, count) =>
+          setEnquireCounts(prev => ({ ...prev, [postId]: count }))
+        }
+      />
+
+      {/* Content Creator Details Modal — rendered after the comments modal so it opens on top of it */}
       <CreatorProfileModal
         userId={creatorModalUserId}
         onClose={() => setCreatorModalUserId(null)}
         onViewPosts={(uid, name) => {
           setCreatorModalUserId(null)
+          setEnquirePost(null)
           setUserSearch('')
           setUserResults([])
           setFilterUser({ id: uid, name })
           setActiveTab('home')
           setPage(1)
+          feedRef.current?.scrollIntoView({ behavior: 'smooth' })
         }}
         onViewProperties={(uid, name) => {
           setCreatorModalUserId(null)
           navigate(`/properties?userId=${uid}&ownerName=${encodeURIComponent(name)}`)
         }}
-      />
-
-      {/* Post Enquiries / Comments Modal */}
-      <PostEnquiriesModal
-        post={enquirePost}
-        onClose={() => setEnquirePost(null)}
-        onCountChange={(postId, count) =>
-          setEnquireCounts(prev => ({ ...prev, [postId]: count }))
-        }
       />
     </div>
   )
